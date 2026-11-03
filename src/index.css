@@ -1,0 +1,130 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --aura-bg: #101010;
+    --aura-surface-recessed: #161616;
+    --aura-surface-1: #1C1C1C;
+    --aura-surface-2: #242424;
+    --aura-surface-3: #2A2A2A;
+    --aura-primary: #D5AD55;
+    --aura-primary-hover: #DFC076;
+    --aura-primary-bright: #F3C86D;
+    --aura-secondary: #E0E2EC;
+    --aura-tertiary: #22C55E;
+    --aura-error: #EF4444;
+    --aura-on-surface: #E5E2E1;
+    --aura-on-surface-variant: #D1C5B2;
+    --aura-outline: #9A8F7E;
+    --aura-border-hairline: rgba(213, 173, 85, 0.20);
+    --aura-border-active: rgba(213, 173, 85, 0.45);
+    --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  body {
+    background-color: #101010;
+    color: #E5E2E1;
+    font-family: var(--font-body);
+    background-image: radial-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+    background-size: 6px 6px;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-tech {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom Aura Surface Elevation Classes */
+.aura-surface-1 {
+  background-color: #1C1C1C;
+  border: 1px solid rgba(213, 173, 85, 0.20);
+  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.6);
+}
+
+.aura-surface-2 {
+  background-color: #242424;
+  border: 1px solid rgba(213, 173, 85, 0.40);
+  box-shadow: 0 12px 32px -4px rgba(0, 0, 0, 0.75);
+}
+
+.aura-surface-3 {
+  background-color: #2A2A2A;
+  border: 1px solid rgba(213, 173, 85, 0.50);
+  box-shadow: 0 0 24px rgba(213, 173, 85, 0.08), 0 20px 40px rgba(0, 0, 0, 0.9);
+}
+
+.aura-btn-primary {
+  background-color: #D5AD55;
+  color: #101010;
+  font-family: var(--font-display);
+  font-weight: 600;
+  border-radius: 0.5rem;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.aura-btn-primary:hover:not(:disabled) {
+  background-color: #DFC076;
+  box-shadow: 0 0 16px rgba(213, 173, 85, 0.35);
+}
+
+.aura-btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.aura-btn-secondary {
+  background-color: #1C1C1C;
+  border: 1px solid rgba(213, 173, 85, 0.30);
+  color: #E0E2EC;
+  border-radius: 0.5rem;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms cubic-bezier(0.16, 1, 0.3, 1), border-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.aura-btn-secondary:hover:not(:disabled) {
+  background-color: #242424;
+  border-color: rgba(213, 173, 85, 0.60);
+}
+
+.aura-btn-ghost {
+  background-color: transparent;
+  color: #E0E2EC;
+  border-radius: 0.5rem;
+  transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.aura-btn-ghost:hover:not(:disabled) {
+  background-color: rgba(213, 173, 85, 0.08);
+}
+
+.aura-input {
+  background-color: #161616;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #FFFFFF;
+  height: 48px;
+  border-radius: 0.5rem;
+  padding-left: 16px;
+  padding-right: 16px;
+  transition: border-color 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.aura-input::placeholder {
+  color: #737373;
+}
+
+.aura-input:focus {
+  outline: none;
+  border-color: #D5AD55;
+  box-shadow: 0 0 0 3px rgba(213, 173, 85, 0.15);
+  background-color: #161616;
+}

@@ -1,0 +1,240 @@
+---
+name: Aura Executive Network System
+colors:
+  surface: '#131313'
+  surface-dim: '#131313'
+  surface-bright: '#3a3939'
+  surface-container-lowest: '#0e0e0e'
+  surface-container-low: '#1c1b1b'
+  surface-container: '#201f1f'
+  surface-container-high: '#2a2a2a'
+  surface-container-highest: '#353534'
+  on-surface: '#e5e2e1'
+  on-surface-variant: '#d1c5b2'
+  inverse-surface: '#e5e2e1'
+  inverse-on-surface: '#313030'
+  outline: '#9a8f7e'
+  outline-variant: '#4e4637'
+  surface-tint: '#ebc167'
+  primary: '#f3c86d'
+  on-primary: '#402d00'
+  primary-container: '#d5ad55'
+  on-primary-container: '#594100'
+  inverse-primary: '#795902'
+  secondary: '#c4c6d0'
+  on-secondary: '#2d3038'
+  secondary-container: '#43474f'
+  on-secondary-container: '#b2b5be'
+  tertiary: '#53e97d'
+  on-tertiary: '#003915'
+  tertiary-container: '#2ecc64'
+  on-tertiary-container: '#005020'
+  error: '#ffb4ab'
+  on-error: '#690005'
+  error-container: '#93000a'
+  on-error-container: '#ffdad6'
+  primary-fixed: '#ffdf9e'
+  primary-fixed-dim: '#ebc167'
+  on-primary-fixed: '#261a00'
+  on-primary-fixed-variant: '#5b4300'
+  secondary-fixed: '#e0e2ec'
+  secondary-fixed-dim: '#c4c6d0'
+  on-secondary-fixed: '#181c23'
+  on-secondary-fixed-variant: '#43474f'
+  tertiary-fixed: '#6bff8f'
+  tertiary-fixed-dim: '#4ae176'
+  on-tertiary-fixed: '#002109'
+  on-tertiary-fixed-variant: '#005321'
+  background: '#131313'
+  on-background: '#e5e2e1'
+  surface-variant: '#353534'
+typography:
+  display-lg:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 48px
+    fontWeight: '700'
+    lineHeight: 56px
+    letterSpacing: -0.02em
+  display-lg-mobile:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 34px
+    fontWeight: '700'
+    lineHeight: 42px
+    letterSpacing: -0.01em
+  headline-lg:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 32px
+    fontWeight: '600'
+    lineHeight: 40px
+    letterSpacing: -0.015em
+  headline-lg-mobile:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 26px
+    fontWeight: '600'
+    lineHeight: 34px
+    letterSpacing: -0.01em
+  headline-md:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 24px
+    fontWeight: '600'
+    lineHeight: 32px
+    letterSpacing: -0.01em
+  headline-sm:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 20px
+    fontWeight: '600'
+    lineHeight: 28px
+  title-md:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 16px
+    fontWeight: '600'
+    lineHeight: 24px
+  body-lg:
+    fontFamily: Inter
+    fontSize: 16px
+    fontWeight: '400'
+    lineHeight: 24px
+  body-md:
+    fontFamily: Inter
+    fontSize: 14px
+    fontWeight: '400'
+    lineHeight: 20px
+  body-sm:
+    fontFamily: Inter
+    fontSize: 12px
+    fontWeight: '400'
+    lineHeight: 16px
+  metric-display:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 28px
+    fontWeight: '700'
+    lineHeight: 32px
+    letterSpacing: -0.02em
+  label-md:
+    fontFamily: Inter
+    fontSize: 12px
+    fontWeight: '600'
+    lineHeight: 16px
+    letterSpacing: 0.04em
+  label-sm:
+    fontFamily: Inter
+    fontSize: 10px
+    fontWeight: '600'
+    lineHeight: 14px
+    letterSpacing: 0.06em
+rounded:
+  sm: 0.25rem
+  DEFAULT: 0.5rem
+  md: 0.75rem
+  lg: 1rem
+  xl: 1.5rem
+  full: 9999px
+spacing:
+  gutter: 1.5rem
+  gutter-sm: 1rem
+  gutter-lg: 2rem
+  margin: 2rem
+  margin-mobile: 1rem
+  margin-desktop: 3rem
+  space-xs: 0.25rem
+  space-sm: 0.5rem
+  space-md: 1rem
+  space-lg: 1.5rem
+  space-xl: 2.5rem
+---
+
+## Brand & Style
+
+This design system embodies an executive luxury telecommunications aesthetic engineered for high-concurrency captive portals and enterprise network operations. The visual atmosphere pairs the rigorous utility of high-availability network infrastructure with bespoke executive fintech finishes.
+
+### Aesthetic Principles
+- **Executive Precision:** Interfaces prioritize density, legibility, and immediate data comprehension without visual clutter. Dark matte substrates eliminate eye fatigue during round-the-clock network monitoring.
+- **Refined Materiality:** Tactile micro-textures reminiscent of woven carbon composite underpin translucent charcoal panels, outlined with polished hairline metallic gold dividers.
+- **Controlled Radiance:** Restrained gold ambient luminance highlights active network sessions, critical tier upgrades, and financial transactions without slipping into garish neon effects.
+- **Institutional Trust:** Metric displays, network throughput indicators, and billing summaries in Kenyan Shillings (KSh) project absolute fiscal reliability and carrier-grade durability.
+
+## Colors
+
+The palette establishes an authoritative dark hierarchy rooted in matte obsidian layers, energized by metallic gold accents and clinical silver neutrals.
+
+### Palette Architecture
+- **Primary (`#D5AD55`):** Refined bullion gold. Used exclusively for high-intent actions, primary interactive triggers, active gateway connections, VIP plan selections, and major financial totals.
+- **Secondary (`#E0E2EC`):** Sterling silver. Provides contrast for secondary structural typography, neutral telemetry indicators, inactive tab labels, and hardware specs.
+- **Tertiary (`#22C55E`):** Operational emerald green. Reserved for live node health, active uplink bandwidth, positive revenue deltas, and completed payment confirmations.
+- **Neutral Core (`#101010`):** Pure matte obsidian base canvas. Complemented by `#161616` (recessed track backgrounds) and `#1C1C1C` (structural elevated surfaces).
+
+### Accent & Functional Variants
+- **Hairline Border:** `rgba(213, 173, 85, 0.2)` defines card contours, input boundaries, and panel frames.
+- **Active Border Glow:** `rgba(213, 173, 85, 0.45)` indicates focused inputs, elevated selection cards, or active AP radios.
+- **Critical Alert (`#EF4444`):** Node dropouts, unauthorized rogue APs, packet degradation, and overdue billing notices.
+- **Surface Elevation Series:**
+  - `Base Canvas`: `#101010`
+  - `Card / Container Tier 1`: `#1C1C1C`
+  - `Surface Tier 2 (Interactive / Hover)`: `#242424`
+  - `Surface High / Popover`: `#2A2A2A`
+
+## Typography
+
+The type system blends the contemporary geometrical confidence of Plus Jakarta Sans for titles and financial summaries with the functional neutrality of Inter for high-density administrative tabular data and technical readouts.
+
+### Implementation Guidelines
+- **Financial Metric Formatting:** All billing metrics, plan rates, and transaction figures use `Plus Jakarta Sans` set with tabular figures (`font-variant-numeric: tabular-nums`). The currency denomination prefix (`KSh`) is styled at 70% font size in `label-md` or `title-md`, matching the baseline of the integer sum.
+- **Technical & Bandwidth Telemetry:** Network frequencies (e.g., `5.8 GHz`), MAC addresses, and IP blocks utilize `Inter` in `body-sm` with strict tracking to maintain grid alignment across columns.
+- **Header Contrast:** Headlines above 20px utilize `-0.01em` to `-0.02em` letter tracking to establish a compact, premium tone across dark surfaces.
+
+## Layout & Spacing
+
+A disciplined 8-point spatial system structures both edge-to-edge captive portal viewports and complex enterprise dashboard screens.
+
+### Grid Infrastructure
+- **Desktop Dashboard (1440px+):** 12-column responsive grid with `2rem` gutters and `3rem` exterior canvas margins. Left-hand navigation resides in a fixed 280px architectural panel; the primary workspace flows fluidly.
+- **Tablet / Split View (768px - 1024px):** 8-column layout with `1.5rem` gutters and `2rem` margins. Complex dual-pane data tables collapse into master-detail stacked views.
+- **Mobile Captive Portal (< 768px):** 4-column layout bounded by `1rem` gutters and `1rem` side margins. Authentication workflows, voucher validation cards, and M-Pesa billing screens are locked to a centered 480px maximum content column to guarantee clean one-handed mobile operation.
+
+### Rhythmic Padding Rules
+- Standard card interior padding is fixed at `space-lg` (1.5rem / 24px). Compact network metric cells downscale to `space-md` (1rem / 16px).
+- Vertical stack separation between major dashboard analytical widgets adheres to `space-xl` (2.5rem / 40px).
+
+## Elevation & Depth
+
+Visual hierarchy uses tonal surface layering bounded by hairline metallic margins rather than standard drop shadows.
+
+### Surface Hierarchy & Depth Levels
+- **Ground Floor (`#101010`):** The default canvas. Underpinned with a CSS micro-grid tactile carbon mesh overlay (`radial-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px) with a 6px x 6px footprint).
+- **Surface Level 1 (`#1C1C1C`):** Base container for data grids, operational summaries, and pricing tier cards. Outlined with a continuous 1px stroke of `rgba(213, 173, 85, 0.20)`. Shadows are minimal and diffuse: `0 4px 20px -2px rgba(0, 0, 0, 0.6)`.
+- **Surface Level 2 (`#242424`):** Activated cards, hover-state items, and contextual sub-menus. Border elevates to `rgba(213, 173, 85, 0.40)`. Drop shadow: `0 12px 32px -4px rgba(0, 0, 0, 0.75)`.
+- **Surface Level 3 / Overlays (`#2A2A2A`):** Modals, captive portal payment confirmation sheets, and floating dropdowns. Outlined with `rgba(213, 173, 85, 0.50)` plus a subtle back-surface gold halo: `0 0 24px rgba(213, 173, 85, 0.08), 0 20px 40px rgba(0, 0, 0, 0.9)`.
+
+## Shapes
+
+The design system employs a calibrated roundedness token value of `2`. This delivers crisp, structured corners across industrial hardware configurations while retaining an approachable, modern feel on touch devices.
+
+### Geometry Specifications
+- **Standard UI Elements (`0.5rem` / 8px):** Buttons, standard metric tiles, text inputs, code entry boxes, and inline chips.
+- **Structural Containers (`rounded-lg` - `1rem` / 16px):** Wi-Fi tier pricing packages, captive portal login cards, throughput charts, and modal frames.
+- **High-Order Dialogs (`rounded-xl` - `1.5rem` / 24px):** Screen overlays, captive checkout bottom sheets on mobile, and floating session summaries.
+- **Pill Exceptions (`9999px`):** Restricted solely to status indicator tags (e.g., "Active Session", "Mesh Online", "Authenticated") and hardware interface badges.
+
+## Components
+
+### Buttons
+- **Primary Action (Payment confirmation, Connect Wi-Fi):** Background in solid `#D5AD55`, text in deep `#101010` (weight 600, Plus Jakarta Sans). 0.5rem border radius. Hover introduces a subtle gold glow (`box-shadow: 0 0 16px rgba(213, 173, 85, 0.35)`) and smooth background transition to `#DFC076`. Active click scales to `0.98`.
+- **Secondary Action (Manage Router, Plan Details):** Background `#1C1C1C`, 1px border `rgba(213, 173, 85, 0.3)`, text in `#E0E2EC`. On hover: surface brightens to `#242424`, border shifts to `rgba(213, 173, 85, 0.6)`.
+- **Ghost/Tertiary:** Transparent background, text in `#E0E2EC`, borderless. Hover applies `rgba(213, 173, 85, 0.08)` fill.
+
+### Metric Cards & Pricing Tiers
+- **Pricing Card (Captive Portal):** Container is `#1C1C1C` with a 1px border in `rgba(213, 173, 85, 0.2)`. The currency display showcases "KSh" followed by large numeric values in `#FFFFFF`. Selected tier activates a border in `#D5AD55` and adds a subtle gold gradient bleed across the upper 15% of the card header.
+- **Telemetry Widget (Dashboard):** `#1C1C1C` background with micro-divider borders. The top row houses a small uppercase label in `label-sm` silver, with real-time throughput metrics (e.g., `452.8 Mbps`) rendered in `metric-display`.
+
+### Form Fields & Voucher Code Inputs
+- **Base Input:** Background `#161616`, 1px border `rgba(255, 255, 255, 0.12)`, text `#FFFFFF`, height 48px, radius 0.5rem, padding horizontal 16px. Placeholder text set to `#737373`.
+- **Focus State:** Border shifts to `#D5AD55` with an external glow: `0 0 0 3px rgba(213, 173, 85, 0.15)`. Background remains `#161616`.
+- **Voucher Segmented Input:** Monospaced letter spacing, auto-advancing, uppercase-enforced with subtle carbon background fill.
+
+### Badges & Status Pills
+- **Active Node / Online:** Pill-shaped badge, background `rgba(34, 197, 94, 0.12)`, border `1px solid rgba(34, 197, 94, 0.3)`, label `#4ADE80` with a 6px pulsing green indicator dot.
+- **Pending Payment / Processing:** Background `rgba(213, 173, 85, 0.12)`, border `1px solid rgba(213, 173, 85, 0.35)`, label `#D5AD55`.
+- **Disconnected / Critical:** Background `rgba(239, 68, 68, 0.12)`, border `1px solid rgba(239, 68, 68, 0.3)`, label `#F87171`.
+
+### Network Selection & Radio Groups
+- Custom radio cells utilize 0.5rem rounded rectangles with `#1C1C1C` backgrounds. An embedded radio circle features a 1px metallic border that transitions to an inset gold pip (`#D5AD55`) when selected, alongside an overall container border tint.
