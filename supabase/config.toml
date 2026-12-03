@@ -23,6 +23,9 @@ enable_confirmations = true
 [functions.redeem-voucher]
 verify_jwt = false
 
+[functions.mpesa-stk-push]
+verify_jwt = false
+
 [functions.create-managed-customer]
 verify_jwt = true
 

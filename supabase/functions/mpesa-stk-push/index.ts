@@ -1,0 +1,260 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Content-Type': 'application/json',
+};
+
+type JsonRecord = Record<string, unknown>;
+
+Deno.serve(async (request: Request) => {
+  if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
+
+  const projectUrl = Deno.env.get('SUPABASE_URL');
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!projectUrl || !serviceKey) return json({ error: 'Payment service is not configured.' }, 503);
+
+  const service = createClient(projectUrl, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const callbackToken = new URL(request.url).searchParams.get('callback_token');
+  if (callbackToken) return handleCallback(request, service, callbackToken);
+
+  let body: JsonRecord;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'Invalid request body.' }, 400);
+  }
+
+  if (body.action === 'status') return handleStatus(service, body);
+  return startStkPush(request, service, body);
+});
+
+async function startStkPush(request: Request, service: ReturnType<typeof createClient>, body: JsonRecord) {
+  const consumerKey = Deno.env.get('MPESA_CONSUMER_KEY');
+  const consumerSecret = Deno.env.get('MPESA_CONSUMER_SECRET');
+  const shortcode = Deno.env.get('MPESA_SHORTCODE');
+  const passkey = Deno.env.get('MPESA_PASSKEY');
+  const environment = Deno.env.get('MPESA_ENVIRONMENT')?.toLowerCase();
+  if (!consumerKey || !consumerSecret || !shortcode || !passkey) {
+    return json({ error: 'M-Pesa service is not fully configured.' }, 503);
+  }
+  if (environment !== 'sandbox') {
+    return json({ error: 'This payment integration is currently restricted to Daraja Sandbox.' }, 503);
+  }
+
+  const planId = typeof body.planId === 'string' ? body.planId.trim() : '';
+  const phone = normalizePhone(typeof body.phone === 'string' ? body.phone : '');
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(planId) || !phone) {
+    return json({ error: 'Choose a valid package and enter a valid Kenyan M-Pesa number.' }, 400);
+  }
+
+  const originIp = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
+    ?? request.headers.get('x-real-ip')
+    ?? 'unknown';
+  const ipHash = await sha256(`${serviceKey}:${originIp}`);
+  const { data: allowed, error: limitError } = await service.rpc('consume_voucher_redemption_attempt', {
+    p_ip_hash: ipHash,
+  });
+  if (limitError) {
+    console.error('M-Pesa rate limit check failed.', limitError.message);
+    return json({ error: 'Payment service is temporarily unavailable.' }, 503);
+  }
+  const phoneHash = await sha256(`${serviceKey}:${phone}`);
+  const { data: phoneAllowed, error: phoneLimitError } = await service.rpc('consume_voucher_redemption_attempt', {
+    p_ip_hash: phoneHash,
+  });
+  if (phoneLimitError) {
+    console.error('M-Pesa phone rate limit check failed.', phoneLimitError.message);
+    return json({ error: 'Payment service is temporarily unavailable.' }, 503);
+  }
+  if (!allowed || !phoneAllowed) return json({ error: 'Too many payment attempts. Please try again in 15 minutes.' }, 429);
+
+  const { data: plan, error: planError } = await service
+    .from('wifi_plans')
+    .select('id,name,price_ksh,is_active')
+    .eq('id', planId)
+    .eq('is_active', true)
+    .maybeSingle();
+  if (planError || !plan || !Number.isInteger(plan.price_ksh) || plan.price_ksh < 1) {
+    return json({ error: 'That package is unavailable. Refresh the page and choose another.' }, 400);
+  }
+
+  const receiptCode = randomCode();
+  const callbackToken = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
+  const { data: transaction, error: insertError } = await service
+    .from('transactions')
+    .insert({
+      receipt_code: receiptCode,
+      phone_number: `+${phone}`,
+      subscriber_name: 'Hotspot customer',
+      plan_id: plan.id,
+      plan_name: plan.name,
+      amount_ksh: plan.price_ksh,
+      status: 'processing',
+      callback_token: callbackToken,
+    })
+    .select('id')
+    .single();
+  if (insertError || !transaction) {
+    console.error('Could not create M-Pesa transaction.', insertError?.message);
+    return json({ error: 'Could not start payment. Please try again.' }, 503);
+  }
+
+  try {
+    const apiHost = 'https://sandbox.safaricom.co.ke';
+    const authResponse = await fetch(`${apiHost}/oauth/v1/generate?grant_type=client_credentials`, {
+      headers: { Authorization: `Basic ${btoa(`${consumerKey}:${consumerSecret}`)}` },
+    });
+    const authData = await authResponse.json();
+    if (!authResponse.ok || typeof authData.access_token !== 'string') {
+      throw new Error('Daraja authorization failed.');
+    }
+
+    const timestamp = mpesaTimestamp();
+    const callbackUrl = new URL(`${projectUrl.replace(/\/+$/, '')}/functions/v1/mpesa-stk-push`);
+    callbackUrl.searchParams.set('callback_token', callbackToken);
+    const stkResponse = await fetch(`${apiHost}/mpesa/stkpush/v1/processrequest`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${authData.access_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        BusinessShortCode: shortcode,
+        Password: btoa(`${shortcode}${passkey}${timestamp}`),
+        Timestamp: timestamp,
+        TransactionType: 'CustomerPayBillOnline',
+        Amount: plan.price_ksh,
+        PartyA: phone,
+        PartyB: shortcode,
+        PhoneNumber: phone,
+        CallBackURL: callbackUrl.toString(),
+        AccountReference: receiptCode,
+        TransactionDesc: `${plan.name} Wi-Fi package`,
+      }),
+    });
+    const stkData = await stkResponse.json();
+    if (!stkResponse.ok || String(stkData.ResponseCode) !== '0' || typeof stkData.CheckoutRequestID !== 'string') {
+      const safeMessage = typeof stkData.errorMessage === 'string' ? stkData.errorMessage : 'Daraja rejected the payment request.';
+      await service.from('transactions').update({ status: 'failed' }).eq('id', transaction.id).eq('status', 'processing');
+      return json({ error: safeMessage.slice(0, 180) }, 502);
+    }
+
+    const { error: updateError } = await service.from('transactions')
+      .update({ provider_checkout_id: stkData.CheckoutRequestID })
+      .eq('id', transaction.id);
+    if (updateError) {
+      console.error('Could not save Daraja checkout reference.', updateError.message);
+      return json({ error: 'Payment request started, but its reference could not be saved. Contact support before retrying.' }, 503);
+    }
+
+    return json({
+      receiptCode,
+      status: 'processing',
+      message: 'Payment request sent. Check your phone and approve it using your M-Pesa PIN.',
+    }, 200);
+  } catch (error) {
+    await service.from('transactions').update({ status: 'failed' }).eq('id', transaction.id).eq('status', 'processing');
+    console.error('M-Pesa STK request failed.', error instanceof Error ? error.message : 'Unknown error');
+    return json({ error: 'Could not send the M-Pesa request. Please try again.' }, 502);
+  }
+}
+
+async function handleCallback(request: Request, service: ReturnType<typeof createClient>, token: string) {
+  let body: JsonRecord;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ResultCode: 1, ResultDesc: 'Invalid callback body.' }, 400);
+  }
+  const stk = (body?.Body as JsonRecord | undefined)?.stkCallback as JsonRecord | undefined;
+  const checkoutId = typeof stk?.CheckoutRequestID === 'string' ? stk.CheckoutRequestID : '';
+  const resultCode = Number(stk?.ResultCode);
+  if (!checkoutId || !Number.isInteger(resultCode)) return json({ ResultCode: 1, ResultDesc: 'Invalid callback.' }, 400);
+
+  const { data: transaction, error } = await service.from('transactions')
+    .select('id,status,provider_checkout_id,amount_ksh,phone_number')
+    .eq('callback_token', token)
+    .maybeSingle();
+  if (error || !transaction || (transaction.provider_checkout_id && transaction.provider_checkout_id !== checkoutId)) {
+    return json({ ResultCode: 1, ResultDesc: 'Transaction not found.' }, 404);
+  }
+  if (transaction.status !== 'processing') return json({ ResultCode: 0, ResultDesc: 'Callback already handled.' }, 200);
+
+  if (resultCode !== 0) {
+    await service.from('transactions').update({ status: 'failed' }).eq('id', transaction.id).eq('status', 'processing');
+    return json({ ResultCode: 0, ResultDesc: 'Callback received.' }, 200);
+  }
+
+  const items = ((stk?.CallbackMetadata as JsonRecord | undefined)?.Item ?? []) as Array<{ Name?: string; Value?: unknown }>;
+  const metadata = new Map(items.map((item) => [item.Name, item.Value]));
+  const amount = Number(metadata.get('Amount'));
+  const mpesaReceipt = String(metadata.get('MpesaReceiptNumber') ?? '').trim();
+  const callbackPhone = normalizePhone(String(metadata.get('PhoneNumber') ?? ''));
+  if (amount !== transaction.amount_ksh || callbackPhone !== normalizePhone(transaction.phone_number) || !/^[A-Z0-9]{8,16}$/.test(mpesaReceipt)) {
+    console.error('M-Pesa callback did not match the pending transaction.');
+    return json({ ResultCode: 1, ResultDesc: 'Callback details did not match.' }, 400);
+  }
+
+  const { error: updateError } = await service.from('transactions').update({
+    status: 'completed',
+    provider_checkout_id: checkoutId,
+    provider_receipt_number: mpesaReceipt,
+    confirmed_at: new Date().toISOString(),
+  }).eq('id', transaction.id).eq('status', 'processing');
+  if (updateError) {
+    console.error('Could not complete M-Pesa transaction.', updateError.message);
+    return json({ ResultCode: 1, ResultDesc: 'Could not save payment result.' }, 500);
+  }
+  return json({ ResultCode: 0, ResultDesc: 'Callback received.' }, 200);
+}
+
+async function handleStatus(service: ReturnType<typeof createClient>, body: JsonRecord) {
+  const receiptCode = typeof body.receiptCode === 'string' ? body.receiptCode.trim().toUpperCase() : '';
+  if (!/^[A-Z0-9]{10}$/.test(receiptCode)) return json({ error: 'Payment reference is invalid.' }, 400);
+  const { data, error } = await service.from('transactions')
+    .select('receipt_code,status,provider_receipt_number,plan_name,amount_ksh')
+    .eq('receipt_code', receiptCode)
+    .maybeSingle();
+  if (error || !data) return json({ error: 'Payment was not found.' }, 404);
+  return json({
+    receiptCode: data.receipt_code,
+    status: data.status,
+    mpesaReceipt: data.provider_receipt_number,
+    planName: data.plan_name,
+    amountKsh: data.amount_ksh,
+  }, 200);
+}
+
+function normalizePhone(value: string) {
+  let digits = value.replace(/\D/g, '');
+  if (digits.startsWith('0')) digits = `254${digits.slice(1)}`;
+  if (digits.startsWith('7') || digits.startsWith('1')) digits = `254${digits}`;
+  return /^254[17]\d{8}$/.test(digits) ? digits : '';
+}
+
+function mpesaTimestamp() {
+  const nairobiTime = new Date(Date.now() + 3 * 60 * 60 * 1000);
+  return nairobiTime.toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
+}
+
+function randomCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join('');
+}
+
+async function sha256(value: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function json(body: JsonRecord, status: number) {
+  return new Response(JSON.stringify(body), { status, headers: corsHeaders });
+}

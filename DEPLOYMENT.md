@@ -28,6 +28,23 @@ The Supabase publishable key is intended for browser use. Never add a Supabase s
 
 Environment-variable changes apply to new deployments, so redeploy after saving them.
 
+## M-Pesa sandbox checkout
+
+The `mpesa-stk-push` Edge Function reads `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`, `MPESA_PASSKEY`, and `MPESA_ENVIRONMENT` from Supabase Edge Function secrets. Keep `MPESA_ENVIRONMENT=sandbox` while testing. This function is intentionally restricted to Safaricom's sandbox host.
+
+From the project folder, apply the transaction callback-token migration and deploy the function:
+
+```powershell
+npx supabase@latest db push --remote
+npx supabase@latest functions deploy mpesa-stk-push --no-verify-jwt --remote
+```
+
+If PowerShell says `supabase` is not recognized, use the `npx` commands above. They may prompt to download the CLI; approve the CLI package install, then review the displayed Supabase project and migration summary before confirming the hosted database change.
+
+JWT verification is disabled for this guest-checkout endpoint so it can receive both browser requests and Safaricom callbacks. The function validates the package against the database, limits attempts by caller IP and phone, and requires a per-transaction callback token. Do not deploy a modified version with production credentials or a production Safaricom host without a separate security review.
+
+The customer page invokes the Edge Function and polls its transaction status. A confirmed payment is recorded in the billing database. Automatic Wi-Fi access activation still requires the router/network integration.
+
 ## Link and deploy after creating the Vercel account
 
 From this project folder, sign in through the Vercel CLI and link the folder to a Vercel project:

@@ -15,6 +15,7 @@ import {
   saveVoucher,
 } from './lib/billingRepository';
 import { supabase, supabaseAdminWritesEnabled, supabaseConfigured } from './lib/supabase';
+import { getMpesaPaymentStatus, startMpesaPayment } from './lib/mpesaPayments';
 import { staffAuthEmail, usernameAuthEmail } from './lib/customerAuth';
 import {
   changeAdminPassword as changeAdminPasswordInSupabase,
@@ -436,6 +437,8 @@ export default function App() {
         <CustomerBillingView
           plans={plans}
           receipt={customerReceipt}
+          onStartPayment={startMpesaPayment}
+          onGetPaymentStatus={getMpesaPaymentStatus}
           onRedeemVoucher={redeemVoucher}
           onReconnectAccount={reconnectAccount}
           onReconnectCode={reconnectCode}

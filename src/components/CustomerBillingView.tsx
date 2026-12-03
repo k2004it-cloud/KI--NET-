@@ -1,14 +1,17 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Gift, Wifi } from 'lucide-react';
 import { KshCurrency } from './KshCurrency';
 import type {
   CustomerReceipt,
   WifiTierPlan,
 } from '../types/aura';
+import type { MpesaPaymentStart, MpesaPaymentStatus } from '../lib/mpesaPayments';
 
 interface CustomerBillingViewProps {
   plans: WifiTierPlan[];
   receipt: CustomerReceipt | null;
+  onStartPayment: (phone: string, planId: string) => Promise<MpesaPaymentStart>;
+  onGetPaymentStatus: (receiptCode: string) => Promise<MpesaPaymentStatus>;
   onRedeemVoucher: (code: string) => Promise<CustomerReceipt | null>;
   onReconnectAccount: (account: string) => CustomerReceipt | null;
   onReconnectCode: (code: string) => CustomerReceipt | null;
@@ -21,6 +24,8 @@ interface CustomerBillingViewProps {
 export function CustomerBillingView({
   plans,
   receipt,
+  onStartPayment,
+  onGetPaymentStatus,
   onRedeemVoucher,
   onReconnectAccount,
   onReconnectCode,
@@ -43,11 +48,14 @@ export function CustomerBillingView({
   const [customerLoginMessage, setCustomerLoginMessage] = useState('');
   const [phoneEntryOpen, setPhoneEntryOpen] = useState(false);
   const [paymentPromptOpen, setPaymentPromptOpen] = useState(false);
+  const [paymentState, setPaymentState] = useState<'idle' | 'starting' | 'processing' | 'completed' | 'failed'>('idle');
+  const [paymentReference, setPaymentReference] = useState('');
+  const [paymentReceipt, setPaymentReceipt] = useState('');
   const phoneInputRef = useRef<HTMLInputElement>(null);
 
   const selectedPlan = plans.find((plan) => plan.id === selectedPlanId);
 
-  const submitPayment = (event: FormEvent<HTMLFormElement>) => {
+  const submitPayment = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!selectedPlan) {
       setMessage('Select a package first.');
@@ -65,7 +73,52 @@ export function CustomerBillingView({
     setMessage('');
     setPhoneEntryOpen(false);
     setPaymentPromptOpen(true);
+    setPaymentState('starting');
+    setPaymentReference('');
+    setPaymentReceipt('');
+    try {
+      const result = await onStartPayment(phone, selectedPlan.id);
+      setPaymentReference(result.receiptCode);
+      setPaymentState('processing');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'M-Pesa request could not be started.');
+      setPaymentState('failed');
+    }
   };
+
+  useEffect(() => {
+    if (!paymentPromptOpen || paymentState !== 'processing' || !paymentReference) return;
+    let active = true;
+    let attempts = 0;
+    const poll = async () => {
+      attempts += 1;
+      try {
+        const result = await onGetPaymentStatus(paymentReference);
+        if (!active) return;
+        if (result.status === 'completed') {
+          setPaymentReceipt(result.mpesaReceipt ?? '');
+          setPaymentState('completed');
+        } else if (result.status === 'failed') {
+          setPaymentState('failed');
+          setMessage('The M-Pesa request was not completed. You can try again.');
+        } else if (attempts >= 40) {
+          setMessage('Still waiting for M-Pesa confirmation. Check your phone before starting another request.');
+          setPaymentState('idle');
+        }
+      } catch {
+        if (active && attempts >= 40) {
+          setMessage('Payment status is delayed. Check your phone and enter the M-Pesa code below after paying.');
+          setPaymentState('idle');
+        }
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => { void poll(); }, 3000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [onGetPaymentStatus, paymentPromptOpen, paymentReference, paymentState]);
 
   const selectPlan = (planId: string) => {
     setSelectedPlanId(planId);
@@ -134,6 +187,7 @@ export function CustomerBillingView({
             className="checkout-back-button"
             onClick={() => {
               if (paymentPromptOpen) {
+                if (paymentState === 'starting' || paymentState === 'processing') return;
                 setPaymentPromptOpen(false);
                 setPhoneEntryOpen(true);
               } else {
@@ -167,21 +221,35 @@ export function CustomerBillingView({
                 autoFocus
               />
               {message && <p className="hotspot-error" role="alert">{message}</p>}
-              <button type="submit" className="mpesa-confirm-button">Continue to payment</button>
-              <small>M-Pesa service setup is required before payment can continue.</small>
+              <button type="submit" className="mpesa-confirm-button">Send M-Pesa request</button>
+              <small>Approve the request on your phone. Never share your M-Pesa PIN.</small>
             </form>
           ) : (
             <section className="checkout-card mpesa-checkout-prompt" role="dialog" aria-modal="true" aria-labelledby="mpesa-prompt-title">
               <span className="mpesa-prompt-mark" aria-hidden="true">M</span>
               <span className="checkout-step-label">PAYMENT REQUEST</span>
-              <h1 id="mpesa-prompt-title">M-Pesa service unavailable</h1>
-              <p>No payment request was sent to <strong>{phone}</strong>.</p>
+              <h1 id="mpesa-prompt-title">{paymentState === 'completed' ? 'Payment confirmed' : paymentState === 'failed' ? 'Payment not completed' : paymentState === 'starting' ? 'Sending request…' : 'Check your phone'}</h1>
+              <p>{paymentState === 'completed'
+                ? <>M-Pesa confirmed your payment to <strong>{phone}</strong>.</>
+                : paymentState === 'failed'
+                  ? <>The request to <strong>{phone}</strong> was not completed.</>
+                  : <>Approve the M-Pesa prompt on <strong>{phone}</strong> using your PIN. We are waiting for confirmation.</>}
+              </p>
               <div className="checkout-plan-summary">
                 <span>{selectedPlan.durationLabel} package</span>
                 <strong>KSh {selectedPlan.priceKsh.toLocaleString('en-KE')}</strong>
               </div>
-              <p className="mpesa-service-note">M-Pesa payments are not connected on this server. No charge has been made.</p>
-              <button type="button" className="mpesa-confirm-button" onClick={() => { setPaymentPromptOpen(false); setPhoneEntryOpen(true); }}>Return to phone number</button>
+              {paymentReference && <p className="mpesa-service-note">Reference: <strong>{paymentReference}</strong>{paymentReceipt ? ` · M-Pesa code: ${paymentReceipt}` : ''}</p>}
+              {message && <p className="hotspot-error" role="status">{message}</p>}
+              {paymentState === 'completed' && <p className="mpesa-service-note">Payment is confirmed. Internet access activation requires the router integration to be configured.</p>}
+              {paymentState !== 'starting' && paymentState !== 'processing' && (
+                <button type="button" className="mpesa-confirm-button" onClick={() => {
+                  setPaymentPromptOpen(false);
+                  setPhoneEntryOpen(true);
+                  setPaymentState('idle');
+                  setMessage('');
+                }}>{paymentState === 'completed' ? 'Done' : 'Return to phone number'}</button>
+              )}
             </section>
           )}
         </main>
