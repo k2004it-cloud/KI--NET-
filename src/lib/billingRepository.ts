@@ -1,0 +1,212 @@
+import type { CustomerReceipt, ManagedCustomerAccount, MpesaTransaction, VoucherCodeRecord, WifiTierPlan } from '../types/aura';
+import { supabase } from './supabase';
+
+interface PlanRow {
+  id: string;
+  name: string;
+  price_ksh: number;
+  duration_label: string;
+  duration_hours: number;
+  downlink_mbps: number;
+  uplink_mbps: number;
+  device_limit: number;
+}
+
+interface TransactionRow {
+  id: string;
+  receipt_code: string;
+  phone_number: string;
+  subscriber_name: string;
+  plan_name: string;
+  amount_ksh: number;
+  status: MpesaTransaction['status'];
+  created_at: string;
+}
+
+interface VoucherRow {
+  code: string;
+  plan_id: string;
+  plan_name: string;
+  value_ksh: number;
+  duration_label: string;
+  max_devices: number;
+  used_devices: number;
+  status: VoucherCodeRecord['status'];
+  created_at: string;
+  expires_at: string;
+}
+
+function localTimestamp(value: string) {
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Africa/Nairobi',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(value));
+}
+
+function mapPlan(row: PlanRow): WifiTierPlan {
+  return {
+    id: row.id,
+    name: row.name,
+    priceKsh: row.price_ksh,
+    durationLabel: row.duration_label,
+    durationHours: row.duration_hours,
+    downlinkMbps: row.downlink_mbps,
+    uplinkMbps: row.uplink_mbps,
+    deviceLimit: row.device_limit,
+  };
+}
+
+function mapTransaction(row: TransactionRow): MpesaTransaction {
+  return {
+    id: row.id,
+    receiptCode: row.receipt_code,
+    phoneNumber: row.phone_number,
+    subscriberName: row.subscriber_name,
+    planName: row.plan_name,
+    amountKsh: row.amount_ksh,
+    timestamp: localTimestamp(row.created_at),
+    status: row.status,
+  };
+}
+
+function mapVoucher(row: VoucherRow): VoucherCodeRecord {
+  const expired = Date.parse(row.expires_at) <= Date.now();
+  return {
+    code: row.code,
+    planId: row.plan_id,
+    planName: row.plan_name,
+    valueKsh: row.value_ksh,
+    durationLabel: row.duration_label,
+    maxDevices: row.max_devices,
+    usedDevices: row.used_devices,
+    createdAt: localTimestamp(row.created_at),
+    expiresAt: localTimestamp(row.expires_at),
+    status: row.status === 'available' && expired ? 'expired' : row.status,
+  };
+}
+
+export async function loadPlans() {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { data, error } = await supabase
+    .from('wifi_plans')
+    .select('id,name,price_ksh,duration_label,duration_hours,downlink_mbps,uplink_mbps,device_limit')
+    .eq('is_active', true)
+    .order('price_ksh');
+  if (error) throw error;
+  return (data as PlanRow[]).map(mapPlan);
+}
+
+export async function savePlan(plan: WifiTierPlan) {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { error } = await supabase.from('wifi_plans').upsert({
+    id: plan.id,
+    name: plan.name,
+    price_ksh: plan.priceKsh,
+    duration_label: plan.durationLabel,
+    duration_hours: plan.durationHours,
+    downlink_mbps: plan.downlinkMbps,
+    uplink_mbps: plan.uplinkMbps,
+    device_limit: plan.deviceLimit,
+    is_active: true,
+  });
+  if (error) throw error;
+}
+
+export async function archivePlan(planId: string) {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { error } = await supabase
+    .from('wifi_plans')
+    .update({ is_active: false })
+    .eq('id', planId)
+    .select('id')
+    .single();
+  if (error) throw error;
+}
+
+export async function loadAdminBillingData() {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const [transactionResult, voucherResult] = await Promise.all([
+    supabase.from('transactions').select('*').order('created_at', { ascending: false }).limit(500),
+    supabase.from('voucher_codes').select('*').order('created_at', { ascending: false }).limit(500),
+  ]);
+  if (transactionResult.error) throw transactionResult.error;
+  if (voucherResult.error) throw voucherResult.error;
+  return {
+    transactions: (transactionResult.data as TransactionRow[]).map(mapTransaction),
+    vouchers: (voucherResult.data as VoucherRow[]).map(mapVoucher),
+  };
+}
+
+export async function saveVoucher(voucher: VoucherCodeRecord) {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { data: userResult, error: userError } = await supabase.auth.getUser();
+  if (userError) throw userError;
+  const { error } = await supabase.from('voucher_codes').insert({
+    code: voucher.code,
+    plan_id: voucher.planId,
+    plan_name: voucher.planName,
+    value_ksh: voucher.valueKsh,
+    duration_label: voucher.durationLabel,
+    max_devices: voucher.maxDevices,
+    used_devices: 0,
+    status: 'available',
+    created_by: userResult.user.id,
+    created_at: new Date(voucher.createdAt.replace(' ', 'T')).toISOString(),
+    expires_at: new Date(voucher.expiresAt.replace(' ', 'T')).toISOString(),
+  });
+  if (error) throw error;
+}
+
+export async function loadManagedCustomerAccounts(): Promise<ManagedCustomerAccount[]> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('user_id,username,created_at')
+    .eq('role', 'customer')
+    .eq('account_type', 'managed')
+    .order('created_at', { ascending: false });
+  if (error) throw error;
+  return (data as { user_id: string; username: string; created_at: string }[]).map((row) => ({
+    userId: row.user_id,
+    username: row.username,
+    createdAt: localTimestamp(row.created_at),
+  }));
+}
+
+export async function createManagedCustomerAccount(username: string, password: string): Promise<ManagedCustomerAccount> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { data, error } = await supabase.functions.invoke('create-managed-customer', {
+    body: { username, password },
+  });
+  if (error) throw error;
+  return {
+    userId: data.user_id,
+    username: data.username,
+    createdAt: localTimestamp(data.created_at),
+  };
+}
+
+export async function redeemVoucher(code: string): Promise<CustomerReceipt> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { data, error } = await supabase.functions.invoke('redeem-voucher', { body: { code } });
+  if (error) throw error;
+  const row = (Array.isArray(data) ? data[0] : data) as {
+    code: string;
+    plan_id: string;
+    plan_name: string;
+    value_ksh: number;
+    duration_label: string;
+  } | null;
+  if (!row) throw new Error('Voucher could not be redeemed.');
+  return {
+    reference: row.code,
+    planName: row.plan_name,
+    durationLabel: row.duration_label,
+    amountKsh: row.value_ksh,
+    paymentMethod: 'Voucher',
+  };
+}

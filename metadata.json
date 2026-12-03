@@ -1,6 +1,6 @@
 {
-  "name": "Aura Executive Network System",
-  "description": "Executive telecommunications network operations console and high-concurrency M-Pesa captive portal management system.",
+  "name": "K NET Billing",
+  "description": "Customer Wi-Fi billing and network administration for K NET.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

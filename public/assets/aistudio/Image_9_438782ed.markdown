@@ -1,5 +1,5 @@
 ---
-name: Aura Executive Network System
+name: K NET
 colors:
   surface: '#131313'
   surface-dim: '#131313'
