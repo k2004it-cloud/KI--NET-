@@ -4536,3 +4536,315 @@
     padding: 10px;
   }
 }
+
+/* Give the customer portal and staff console a balanced desktop layout. */
+@media (min-width: 1100px) {
+  .hotspot-header,
+  .hotspot-main,
+  .hotspot-footer {
+    width: min(100%, 1280px);
+  }
+
+  .hotspot-main {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    column-gap: 20px;
+    row-gap: 18px;
+  }
+
+  .hotspot-intro {
+    grid-column: span 5;
+    width: 100%;
+    min-height: 100%;
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 28px;
+    text-align: left;
+  }
+
+  .hotspot-intro h1 {
+    font-size: clamp(26px, 2.2vw, 34px);
+  }
+
+  .hotspot-intro p {
+    font-size: 15px;
+    line-height: 1.55;
+  }
+
+  .hotspot-intro .hotspot-safety {
+    font-size: 12px;
+  }
+
+  .customer-care {
+    margin-top: 18px;
+    font-size: 14px;
+  }
+
+  .customer-care a {
+    display: inline;
+    margin-left: 8px;
+    font-size: 13px;
+  }
+
+  .customer-account-card {
+    grid-column: span 7;
+    align-self: stretch;
+    align-content: center;
+    gap: 11px;
+    padding: 24px 28px;
+  }
+
+  .customer-account-card h2,
+  .reconnect-card h2 {
+    font-size: 18px;
+  }
+
+  .customer-account-card label,
+  .reconnect-card label,
+  .voucher-inline label {
+    font-size: 12px;
+  }
+
+  .customer-account-card input,
+  .reconnect-card input,
+  .voucher-inline input {
+    height: 42px;
+    font-size: 14px;
+  }
+
+  .customer-account-card p,
+  .reconnect-card p {
+    font-size: 13px;
+  }
+
+  .customer-account-card > button,
+  .reconnect-card > button {
+    min-height: 44px;
+  }
+
+  .hotspot-receipt,
+  .voucher-toggle,
+  .voucher-inline,
+  .hotspot-purchase,
+  .hotspot-footer {
+    grid-column: 1 / -1;
+  }
+
+  .voucher-inline {
+    grid-template-columns: minmax(180px, 0.8fr) minmax(320px, 1.2fr);
+    align-items: center;
+    column-gap: 16px;
+    padding: 18px 22px;
+  }
+
+  .voucher-inline > small,
+  .voucher-inline > .hotspot-error {
+    grid-column: 1 / -1;
+  }
+
+  .voucher-inline-controls {
+    gap: 10px;
+  }
+
+  .voucher-inline-controls button {
+    min-width: 120px;
+    font-size: 13px;
+  }
+
+  .hotspot-section-heading {
+    min-height: 76px;
+    padding: 14px 24px;
+  }
+
+  .hotspot-plans {
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 16px;
+    padding: 22px;
+  }
+
+  .hotspot-plan {
+    min-height: 145px;
+    gap: 8px;
+    padding: 18px;
+  }
+
+  .hotspot-plan-name {
+    font-size: 16px;
+  }
+
+  .hotspot-plan strong {
+    font-size: 22px;
+  }
+
+  .hotspot-plan small {
+    font-size: 12px;
+  }
+
+  .reconnect-card:not(.customer-account-card) {
+    grid-column: span 6;
+    align-self: stretch;
+    gap: 11px;
+    padding: 22px 26px;
+  }
+
+  .hotspot-footer {
+    padding-top: 14px;
+    font-size: 12px;
+  }
+
+  .admin-console {
+    grid-template-columns: 248px minmax(0, 1fr);
+  }
+
+  .admin-console .admin-content {
+    max-width: 1760px;
+    padding: 34px clamp(28px, 3vw, 52px) 48px;
+  }
+
+  .admin-topbar {
+    height: 68px;
+    padding-right: clamp(28px, 3vw, 52px);
+    padding-left: clamp(28px, 3vw, 52px);
+  }
+
+  .dashboard-metrics,
+  .analytics-grid,
+  .overview-lower-grid,
+  .tables-grid {
+    gap: 18px;
+    margin-bottom: 20px;
+  }
+
+  .dashboard-metric {
+    min-height: 112px;
+    gap: 14px;
+    padding: 19px;
+  }
+
+  .dashboard-metric > div > small {
+    font-size: 11px;
+  }
+
+  .dashboard-metric strong {
+    font-size: 21px;
+  }
+
+  .dashboard-metric em,
+  .dashboard-metric em small {
+    font-size: 10px;
+  }
+
+  .dashboard-panel {
+    border-radius: 14px;
+  }
+
+  .chart-panel,
+  .router-panel,
+  .packages-panel,
+  .payment-panel,
+  .table-panel,
+  .admin-vouchers-panel {
+    padding: 20px;
+  }
+
+  .panel-heading h2 {
+    font-size: 16px;
+  }
+
+  .panel-heading p,
+  .panel-link {
+    font-size: 12px;
+  }
+
+  .console-table th,
+  .console-table td {
+    padding: 12px 14px;
+    font-size: 12px;
+  }
+
+  .admin-system-panel {
+    max-width: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .hotspot-main {
+    width: min(100%, 720px);
+  }
+
+  .hotspot-plans {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 14px;
+  }
+
+  .hotspot-plan {
+    min-height: 124px;
+    padding: 12px 10px;
+  }
+
+  .hotspot-plan-name {
+    font-size: 14px;
+  }
+
+  .hotspot-plan strong {
+    font-size: 19px;
+  }
+
+  .hotspot-plan small {
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 600px) {
+  .hotspot-main {
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .hotspot-intro,
+  .customer-account-card,
+  .hotspot-purchase,
+  .reconnect-card,
+  .voucher-toggle,
+  .voucher-inline,
+  .hotspot-receipt {
+    width: 100%;
+    align-self: stretch;
+  }
+
+  .hotspot-intro {
+    padding: 20px 16px;
+  }
+
+  .hotspot-section-heading {
+    gap: 9px;
+    padding: 10px 12px;
+  }
+
+  .hotspot-section-heading strong {
+    font-size: 15px;
+  }
+
+  .hotspot-section-heading small {
+    font-size: 10px;
+  }
+
+  .hotspot-section-heading > b {
+    padding: 6px 8px;
+    font-size: 10px;
+  }
+
+  .hotspot-plan {
+    min-height: 118px;
+  }
+}
+
+@media (max-width: 380px) {
+  .hotspot-plans {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
