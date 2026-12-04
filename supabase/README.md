@@ -13,6 +13,8 @@
    npx supabase functions deploy create-managed-customer
    npx supabase functions deploy manage-admin-accounts
    npx supabase functions deploy change-admin-password
+   npx supabase functions deploy mpesa-stk-push --no-verify-jwt
+   npx supabase functions deploy hotspot-router-sync --no-verify-jwt
    ```
 
    The voucher redemption function also needs its private rate-limit salt:
@@ -42,4 +44,30 @@ The migrations create the billing schema, Wi-Fi plans, row-level security rules,
 
 The admin console's **Customers** menu creates managed customer accounts. Customers sign in with usernames and passwords on the customer page. Usernames map to an internal, non-deliverable Auth email, so customers do not need an email address.
 
-Payment initiation and router access are separate server-side integrations. This Supabase schema does not itself charge M-Pesa or activate a hotspot session. Restart Vite after editing `.env` so the app reads the updated settings.
+## Daraja Sandbox and MikroTik HotSpot access
+
+The paid HotSpot flow is designed for sandbox testing:
+
+1. In **Supabase → Edge Functions → Secrets**, set `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`, `MPESA_PASSKEY`, and `MPESA_ENVIRONMENT=sandbox`. Keep these as Supabase secrets; never put them in Vercel `VITE_` variables. The STK callback uses the Supabase function URL.
+2. In PowerShell at the repository root, apply the access migration and deploy both payment and router functions:
+
+   ```powershell
+   npx supabase@latest db push
+   npx supabase@latest functions deploy mpesa-stk-push --no-verify-jwt
+   npx supabase@latest functions deploy hotspot-router-sync --no-verify-jwt
+   ```
+
+   Confirm the CLI is linked to project `ntzjqrqsliywvyzmqzpd` before accepting the database migration prompt.
+3. Create a long random router token locally in PowerShell and set it only as a Supabase function secret:
+
+   ```powershell
+   $routerToken = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+   npx supabase@latest secrets set "HOTSPOT_ROUTER_TOKEN=$routerToken"
+   ```
+
+   Keep the value private. Edit a **private copy** of `supabase/mikrotik/paid-hotspot-sync-template.rsc`, replacing both placeholders: `REPLACE_WITH_HOTSPOT_ROUTER_TOKEN` with `$routerToken`, and `REPLACE_WITH_SUPABASE_PUBLISHABLE_KEY` with the project's publishable key from **Supabase → Project Settings → API Keys**. A publishable/legacy anon key is not a service-role secret; do not use any `service_role` or `sb_secret_` key in RouterOS.
+4. Before importing the script, synchronize the MikroTik clock. On this RouterOS v6 router, use **System → SNTP Client**: enable the client and set Primary NTP Server to `162.159.200.1` and Secondary NTP Server to `162.159.200.123`; set **System → Clock → Time Zone Name** to `Africa/Nairobi`. Confirm the clock shows the current date and time. The template keeps HTTPS certificate verification enabled, so also make sure RouterOS trusts the Supabase certificate chain. Do not turn verification off to work around a clock or certificate error.
+5. In WinBox, import the private `.rsc` copy using **Files → Upload**, then **New Terminal** and run `/import file-name=paid-hotspot-sync-template.rsc`. Check **System → Scheduler** for `knet-paid-hotspot-sync` and **Log** for `K NET HotSpot sync` messages. Keep the router behind its normal WAN connection; do not expose WinBox/API ports to the internet.
+6. Place one sandbox purchase from the customer page. After the sandbox callback confirms payment, the router polls every 30 seconds, creates a HotSpot user with the package duration, device limit, and speed limit, and acknowledges activation. The customer page then displays the generated login. Test only with Daraja sandbox credentials and sandbox-authorized numbers until a responsible business account holder approves a separate live-payment setup.
+
+The router initiates outbound HTTPS polling, so no inbound port forwarding is needed. The router token is checked by the Edge Function independently of the public Supabase API key. Restart Vite after editing `.env` so the app reads the updated settings.

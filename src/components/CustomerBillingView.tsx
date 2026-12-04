@@ -51,6 +51,7 @@ export function CustomerBillingView({
   const [paymentState, setPaymentState] = useState<'idle' | 'starting' | 'processing' | 'completed' | 'failed'>('idle');
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentReceipt, setPaymentReceipt] = useState('');
+  const [hotspotAccess, setHotspotAccess] = useState<MpesaPaymentStatus['hotspotAccess']>(null);
   const phoneInputRef = useRef<HTMLInputElement>(null);
 
   const selectedPlan = plans.find((plan) => plan.id === selectedPlanId);
@@ -76,6 +77,7 @@ export function CustomerBillingView({
     setPaymentState('starting');
     setPaymentReference('');
     setPaymentReceipt('');
+    setHotspotAccess(null);
     try {
       const result = await onStartPayment(phone, selectedPlan.id);
       setPaymentReference(result.receiptCode);
@@ -97,6 +99,7 @@ export function CustomerBillingView({
         if (!active) return;
         if (result.status === 'completed') {
           setPaymentReceipt(result.mpesaReceipt ?? '');
+          setHotspotAccess(result.hotspotAccess);
           setPaymentState('completed');
         } else if (result.status === 'failed') {
           setPaymentState('failed');
@@ -119,6 +122,33 @@ export function CustomerBillingView({
       window.clearInterval(timer);
     };
   }, [onGetPaymentStatus, paymentPromptOpen, paymentReference, paymentState]);
+
+  useEffect(() => {
+    if (!paymentPromptOpen || paymentState !== 'completed' || hotspotAccess?.status !== 'pending' || !paymentReference) return;
+    let active = true;
+    let attempts = 0;
+    let timer = 0;
+    const pollForHotspotAccess = async () => {
+      attempts += 1;
+      try {
+        const result = await onGetPaymentStatus(paymentReference);
+        if (!active) return;
+        if (result.status === 'completed' && result.hotspotAccess) setHotspotAccess(result.hotspotAccess);
+      } catch {
+        // Retry on the next interval; payment is already confirmed.
+      }
+      if (attempts >= 60) {
+        window.clearInterval(timer);
+        setMessage('Payment is confirmed, but router access is still being prepared. Do not pay again; contact the administrator with your reference.');
+      }
+    };
+    void pollForHotspotAccess();
+    timer = window.setInterval(() => { void pollForHotspotAccess(); }, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [hotspotAccess?.status, onGetPaymentStatus, paymentPromptOpen, paymentReference, paymentState]);
 
   const selectPlan = (planId: string) => {
     setSelectedPlanId(planId);
@@ -241,7 +271,15 @@ export function CustomerBillingView({
               </div>
               {paymentReference && <p className="mpesa-service-note">Reference: <strong>{paymentReference}</strong>{paymentReceipt ? ` · M-Pesa code: ${paymentReceipt}` : ''}</p>}
               {message && <p className="hotspot-error" role="status">{message}</p>}
-              {paymentState === 'completed' && <p className="mpesa-service-note">Payment is confirmed. Internet access activation requires the router integration to be configured.</p>}
+              {paymentState === 'completed' && hotspotAccess?.status === 'pending' && <p className="mpesa-service-note">Payment is confirmed. The router is preparing your HotSpot login; keep this page open for a moment.</p>}
+              {paymentState === 'completed' && hotspotAccess?.status === 'active' && (
+                <div className="mpesa-service-note">
+                  <p>Your HotSpot login is ready. Return to the K NET Hotspot sign-in page and use these details:</p>
+                  <p>Username: <strong>{hotspotAccess.username}</strong></p>
+                  <p>Password: <strong>{hotspotAccess.password}</strong></p>
+                </div>
+              )}
+              {paymentState === 'completed' && !hotspotAccess && <p className="mpesa-service-note">Payment is confirmed, but HotSpot access has not been issued yet. Do not pay again; contact the administrator with your reference.</p>}
               {paymentState !== 'starting' && paymentState !== 'processing' && (
                 <button type="button" className="mpesa-confirm-button" onClick={() => {
                   setPaymentPromptOpen(false);

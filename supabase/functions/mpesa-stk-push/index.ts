@@ -32,10 +32,10 @@ Deno.serve(async (request: Request) => {
   }
 
   if (body.action === 'status') return handleStatus(service, body);
-  return startStkPush(request, service, body);
+  return startStkPush(request, service, projectUrl, serviceKey, body);
 });
 
-async function startStkPush(request: Request, service: ReturnType<typeof createClient>, body: JsonRecord) {
+async function startStkPush(request: Request, service: ReturnType<typeof createClient>, projectUrl: string, serviceKey: string, body: JsonRecord) {
   const consumerKey = Deno.env.get('MPESA_CONSUMER_KEY');
   const consumerSecret = Deno.env.get('MPESA_CONSUMER_SECRET');
   const shortcode = Deno.env.get('MPESA_SHORTCODE');
@@ -77,7 +77,7 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
 
   const { data: plan, error: planError } = await service
     .from('wifi_plans')
-    .select('id,name,price_ksh,is_active')
+    .select('id,name,price_ksh,is_active,duration_hours,device_limit,downlink_mbps,uplink_mbps')
     .eq('id', planId)
     .eq('is_active', true)
     .maybeSingle();
@@ -96,6 +96,10 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
       plan_id: plan.id,
       plan_name: plan.name,
       amount_ksh: plan.price_ksh,
+      plan_duration_hours: plan.duration_hours,
+      plan_device_limit: plan.device_limit,
+      plan_downlink_mbps: plan.downlink_mbps,
+      plan_uplink_mbps: plan.uplink_mbps,
       status: 'processing',
       callback_token: callbackToken,
     })
@@ -219,16 +223,33 @@ async function handleStatus(service: ReturnType<typeof createClient>, body: Json
   const receiptCode = typeof body.receiptCode === 'string' ? body.receiptCode.trim().toUpperCase() : '';
   if (!/^[A-Z0-9]{10}$/.test(receiptCode)) return json({ error: 'Payment reference is invalid.' }, 400);
   const { data, error } = await service.from('transactions')
-    .select('receipt_code,status,provider_receipt_number,plan_name,amount_ksh')
+    .select('id,receipt_code,status,provider_receipt_number,plan_name,amount_ksh')
     .eq('receipt_code', receiptCode)
     .maybeSingle();
   if (error || !data) return json({ error: 'Payment was not found.' }, 404);
+
+  let hotspotAccess: { status: 'pending' | 'active'; username?: string; password?: string } | null = null;
+  if (data.status === 'completed') {
+    const { data: access, error: accessError } = await service.from('hotspot_access')
+      .select('username,password,status')
+      .eq('transaction_id', data.id)
+      .maybeSingle();
+    if (accessError) {
+      console.error('Could not read HotSpot activation state.', accessError.message);
+    } else if (access) {
+      hotspotAccess = access.status === 'active'
+        ? { status: 'active', username: access.username, password: access.password }
+        : { status: 'pending' };
+    }
+  }
+
   return json({
     receiptCode: data.receipt_code,
     status: data.status,
     mpesaReceipt: data.provider_receipt_number,
     planName: data.plan_name,
     amountKsh: data.amount_ksh,
+    hotspotAccess,
   }, 200);
 }
 

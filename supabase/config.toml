@@ -26,6 +26,9 @@ verify_jwt = false
 [functions.mpesa-stk-push]
 verify_jwt = false
 
+[functions.hotspot-router-sync]
+verify_jwt = false
+
 [functions.create-managed-customer]
 verify_jwt = true
 

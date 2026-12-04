@@ -13,6 +13,11 @@ export interface MpesaPaymentStatus {
   mpesaReceipt: string | null;
   planName: string;
   amountKsh: number;
+  hotspotAccess: {
+    status: 'pending' | 'active';
+    username?: string;
+    password?: string;
+  } | null;
 }
 
 export async function startMpesaPayment(phone: string, planId: string): Promise<MpesaPaymentStart> {
