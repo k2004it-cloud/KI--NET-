@@ -1,11 +1,32 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Gift, Wifi } from 'lucide-react';
+import { CheckCircle2, Gift, Wifi } from 'lucide-react';
 import { KshCurrency } from './KshCurrency';
 import type {
   CustomerReceipt,
   WifiTierPlan,
 } from '../types/aura';
 import type { MpesaPaymentStart, MpesaPaymentStatus } from '../lib/mpesaPayments';
+
+function getHotspotLoginUrl() {
+  let allowedOrigin: string;
+  try {
+    allowedOrigin = new URL(import.meta.env.VITE_HOTSPOT_LOGIN_ORIGIN?.trim() || 'http://login.knet.test').origin;
+  } catch {
+    allowedOrigin = 'http://login.knet.test';
+  }
+
+  const suppliedLoginUrl = new URLSearchParams(window.location.search).get('link-login-only');
+  if (suppliedLoginUrl) {
+    try {
+      const candidate = new URL(suppliedLoginUrl);
+      if (candidate.origin === allowedOrigin && ['http:', 'https:'].includes(candidate.protocol)) return candidate;
+    } catch {
+      // Use the configured router address when the captive portal parameter is malformed.
+    }
+  }
+
+  return new URL('/login', allowedOrigin);
+}
 
 interface CustomerBillingViewProps {
   plans: WifiTierPlan[];
@@ -54,6 +75,7 @@ export function CustomerBillingView({
   const [hotspotAccess, setHotspotAccess] = useState<MpesaPaymentStatus['hotspotAccess']>(null);
   const phoneInputRef = useRef<HTMLInputElement>(null);
 
+  const isConnectedPage = window.location.pathname.replace(/\/+$/, '') === '/connected';
   const selectedPlan = plans.find((plan) => plan.id === selectedPlanId);
 
   const submitPayment = async (event: FormEvent<HTMLFormElement>) => {
@@ -202,6 +224,30 @@ export function CustomerBillingView({
     setCustomerLoginMessage(await onCustomerSignIn(customerLoginName, customerLoginPassword) ?? '');
   };
 
+  const continueToHotspotLogin = () => {
+    if (!hotspotAccess?.username) return;
+    const loginUrl = getHotspotLoginUrl();
+    loginUrl.searchParams.set('dst', new URL('/connected', window.location.origin).toString());
+    loginUrl.searchParams.set('username', hotspotAccess.username);
+    window.location.assign(loginUrl.toString());
+  };
+
+  if (isConnectedPage) {
+    return (
+      <div className="customer-page">
+        <main className="connected-page">
+          <section className="connected-card" role="status" aria-live="polite">
+            <span className="connected-icon"><CheckCircle2 size={34} aria-hidden="true" /></span>
+            <span className="checkout-step-label">K NET HOTSPOT</span>
+            <h1>You’re connected</h1>
+            <p>The MikroTik accepted your HotSpot login. Your internet package is active on this device.</p>
+            <a className="mpesa-confirm-button connected-return" href="/customer">Continue browsing</a>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
   if (selectedPlan && (phoneEntryOpen || paymentPromptOpen)) {
     return (
       <div className="customer-page">
@@ -274,9 +320,10 @@ export function CustomerBillingView({
               {paymentState === 'completed' && hotspotAccess?.status === 'pending' && <p className="mpesa-service-note">Payment is confirmed. The router is preparing your HotSpot login; keep this page open for a moment.</p>}
               {paymentState === 'completed' && hotspotAccess?.status === 'active' && (
                 <div className="mpesa-service-note">
-                  <p>Your HotSpot login is ready. Return to the K NET Hotspot sign-in page and use these details:</p>
+                  <p>Your package is ready. Continue to the HotSpot sign-in page, then enter these details:</p>
                   <p>Username: <strong>{hotspotAccess.username}</strong></p>
                   <p>Password: <strong>{hotspotAccess.password}</strong></p>
+                  <button type="button" className="mpesa-confirm-button hotspot-connect-button" onClick={continueToHotspotLogin}>Continue to Wi‑Fi sign in</button>
                 </div>
               )}
               {paymentState === 'completed' && !hotspotAccess && <p className="mpesa-service-note">Payment is confirmed, but HotSpot access has not been issued yet. Do not pay again; contact the administrator with your reference.</p>}

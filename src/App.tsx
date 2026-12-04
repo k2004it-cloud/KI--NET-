@@ -94,7 +94,7 @@ export default function App() {
 
   useEffect(() => {
     const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
-    if (currentPath !== '/admin' && currentPath !== '/superadmin' && currentPath !== '/customer') {
+    if (currentPath !== '/admin' && currentPath !== '/superadmin' && currentPath !== '/customer' && currentPath !== '/connected') {
       window.history.replaceState({}, '', '/customer');
     }
 

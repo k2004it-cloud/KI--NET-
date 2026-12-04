@@ -1389,6 +1389,60 @@
   margin: 24px auto 0;
 }
 
+.connected-page {
+  display: grid;
+  width: min(100%, 520px);
+  min-height: min(75vh, 620px);
+  place-items: center;
+  margin: 24px auto 0;
+}
+
+.connected-card {
+  display: grid;
+  width: 100%;
+  justify-items: center;
+  gap: 14px;
+  padding: clamp(24px, 6vw, 42px);
+  border: 1px solid rgba(39, 203, 119, 0.72);
+  border-radius: 18px;
+  background: linear-gradient(145deg, rgba(3, 20, 42, 0.98), rgba(3, 27, 55, 0.96));
+  box-shadow: 0 0 28px rgba(39, 203, 119, 0.14);
+  color: #f5f8ff;
+  text-align: center;
+}
+
+.connected-icon {
+  display: grid;
+  width: 66px;
+  height: 66px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(39, 203, 119, 0.18);
+  color: #45d889;
+}
+
+.connected-card h1,
+.connected-card p {
+  margin: 0;
+}
+
+.connected-card h1 {
+  font-size: clamp(26px, 6vw, 34px);
+}
+
+.connected-card p {
+  color: #cadaeb;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.connected-return {
+  display: grid;
+  place-items: center;
+  margin-top: 8px;
+  text-decoration: none;
+}
+
 .checkout-back-button {
   justify-self: start;
   padding: 8px 0;
@@ -1500,6 +1554,11 @@
   border: 0;
   background: linear-gradient(180deg, #ffdb59, #efa900);
   color: #101725;
+}
+
+.hotspot-connect-button {
+  width: 100%;
+  margin-top: 10px;
 }
 
 .mpesa-cancel-button {
