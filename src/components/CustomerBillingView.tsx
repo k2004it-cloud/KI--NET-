@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, Gift, Wifi } from 'lucide-react';
+import md5 from 'blueimp-md5';
 import { KshCurrency } from './KshCurrency';
 import type {
   CustomerReceipt,
@@ -26,6 +27,15 @@ function getHotspotLoginUrl() {
   }
 
   return new URL('/login', allowedOrigin);
+}
+
+function getHotspotLoginHandoff() {
+  const params = new URLSearchParams(window.location.search);
+  const loginUrl = getHotspotLoginUrl();
+  const chapId = params.get('chap-id');
+  const chapChallenge = params.get('chap-challenge');
+  if (!params.get('link-login-only') || !chapId || !chapChallenge) return null;
+  return { loginUrl, chapId, chapChallenge };
 }
 
 interface CustomerBillingViewProps {
@@ -74,6 +84,7 @@ export function CustomerBillingView({
   const [paymentReceipt, setPaymentReceipt] = useState('');
   const [hotspotAccess, setHotspotAccess] = useState<MpesaPaymentStatus['hotspotAccess']>(null);
   const phoneInputRef = useRef<HTMLInputElement>(null);
+  const routerLoginSubmitted = useRef<string | null>(null);
 
   const isConnectedPage = window.location.pathname.replace(/\/+$/, '') === '/connected';
   const selectedPlan = plans.find((plan) => plan.id === selectedPlanId);
@@ -232,6 +243,34 @@ export function CustomerBillingView({
     window.location.assign(loginUrl.toString());
   };
 
+  useEffect(() => {
+    if (!paymentPromptOpen || paymentState !== 'completed' || hotspotAccess?.status !== 'active' || !hotspotAccess.username || !hotspotAccess.password) return;
+    const handoff = getHotspotLoginHandoff();
+    if (!handoff) return;
+    const attemptKey = `${paymentReference}:${hotspotAccess.username}`;
+    if (routerLoginSubmitted.current === attemptKey) return;
+    routerLoginSubmitted.current = attemptKey;
+
+    const form = document.createElement('form');
+    form.method = 'post';
+    form.action = handoff.loginUrl.toString();
+    form.style.display = 'none';
+    const fields: Record<string, string> = {
+      username: hotspotAccess.username,
+      password: md5(`${handoff.chapId}${hotspotAccess.password}${handoff.chapChallenge}`),
+      dst: new URL('/connected', window.location.origin).toString(),
+    };
+    Object.entries(fields).forEach(([name, value]) => {
+      const input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = name;
+      input.value = value;
+      form.append(input);
+    });
+    document.body.append(form);
+    form.submit();
+  }, [hotspotAccess, paymentPromptOpen, paymentReference, paymentState]);
+
   if (isConnectedPage) {
     return (
       <div className="customer-page">
@@ -320,10 +359,16 @@ export function CustomerBillingView({
               {paymentState === 'completed' && hotspotAccess?.status === 'pending' && <p className="mpesa-service-note">Payment is confirmed. The router is preparing your HotSpot login; keep this page open for a moment.</p>}
               {paymentState === 'completed' && hotspotAccess?.status === 'active' && (
                 <div className="mpesa-service-note">
-                  <p>Your package is ready. Continue to the HotSpot sign-in page, then enter these details:</p>
-                  <p>Username: <strong>{hotspotAccess.username}</strong></p>
-                  <p>Password: <strong>{hotspotAccess.password}</strong></p>
-                  <button type="button" className="mpesa-confirm-button hotspot-connect-button" onClick={continueToHotspotLogin}>Continue to Wi‑Fi sign in</button>
+                  {getHotspotLoginHandoff() ? (
+                    <p role="status">Payment confirmed. Your package is ready; we’re connecting this device to the K NET Wi‑Fi now.</p>
+                  ) : (
+                    <>
+                      <p>Your package is ready. This page was not opened by the K NET captive portal, so sign in to Wi‑Fi with these details:</p>
+                      <p>Username: <strong>{hotspotAccess.username}</strong></p>
+                      <p>Password: <strong>{hotspotAccess.password}</strong></p>
+                      <button type="button" className="mpesa-confirm-button hotspot-connect-button" onClick={continueToHotspotLogin}>Continue to Wi‑Fi sign in</button>
+                    </>
+                  )}
                 </div>
               )}
               {paymentState === 'completed' && !hotspotAccess && <p className="mpesa-service-note">Payment is confirmed, but HotSpot access has not been issued yet. Do not pay again; contact the administrator with your reference.</p>}
