@@ -442,6 +442,7 @@ export default function App() {
           onRedeemVoucher={redeemVoucher}
           onReconnectAccount={reconnectAccount}
           onReconnectCode={reconnectCode}
+          paymentStatusLookupEnabled={supabaseConfigured}
           customerUsername={customerUsername}
           onCustomerSignIn={customerLogin}
           onCustomerSignOut={customerSignOut}

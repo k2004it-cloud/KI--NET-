@@ -46,6 +46,7 @@ interface CustomerBillingViewProps {
   onRedeemVoucher: (code: string) => Promise<CustomerReceipt | null>;
   onReconnectAccount: (account: string) => CustomerReceipt | null;
   onReconnectCode: (code: string) => CustomerReceipt | null;
+  paymentStatusLookupEnabled: boolean;
   customerUsername: string | null;
   onCustomerSignIn: (username: string, password: string) => Promise<string | null>;
   onCustomerSignOut: () => Promise<void>;
@@ -60,6 +61,7 @@ export function CustomerBillingView({
   onRedeemVoucher,
   onReconnectAccount,
   onReconnectCode,
+  paymentStatusLookupEnabled,
   customerUsername,
   onCustomerSignIn,
   onCustomerSignOut,
@@ -220,14 +222,50 @@ export function CustomerBillingView({
     setReconnectMessage('');
   };
 
-  const submitPaymentCode = (event: FormEvent<HTMLFormElement>) => {
+  const submitPaymentCode = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const result = onReconnectCode(paymentCode.trim().toUpperCase());
-    if (!result) {
-      setCodeMessage('Payment code not found or not settled.');
+    const reference = paymentCode.trim().toUpperCase();
+    setCodeMessage('');
+
+    if (!paymentStatusLookupEnabled) {
+      const result = onReconnectCode(reference);
+      if (!result) setCodeMessage('Payment reference not found or not settled.');
       return;
     }
-    setCodeMessage('');
+
+    try {
+      const result = await onGetPaymentStatus(reference);
+      if (result.status === 'processing') {
+        setCodeMessage('Payment is still processing. Do not pay again; try this reference again shortly.');
+        return;
+      }
+      if (result.status === 'failed') {
+        setCodeMessage('This payment was not completed. Check the reference and payment status.');
+        return;
+      }
+      if (!result.hotspotAccess) {
+        setCodeMessage('Payment is confirmed, but HotSpot access is not available yet. Do not pay again; contact the administrator with your reference.');
+        return;
+      }
+
+      const plan = plans.find((item) => item.name === result.planName);
+      if (!plan) {
+        setCodeMessage('Payment is confirmed, but the package details could not be loaded. Contact the administrator with your reference.');
+        return;
+      }
+
+      setSelectedPlanId(plan.id);
+      setPaymentReference(result.receiptCode);
+      setPaymentReceipt(result.mpesaReceipt ?? '');
+      setHotspotAccess(result.hotspotAccess);
+      setPaymentState('completed');
+      setPhoneEntryOpen(false);
+      setPaymentPromptOpen(true);
+      setMessage('');
+      routerLoginSubmitted.current = null;
+    } catch (error) {
+      setCodeMessage(error instanceof Error ? error.message : 'Could not retrieve this payment. Try again.');
+    }
   };
 
   const submitCustomerLogin = async (event: FormEvent<HTMLFormElement>) => {
@@ -525,19 +563,19 @@ export function CustomerBillingView({
         </form>
 
         <form className="reconnect-card code-card" onSubmit={submitPaymentCode}>
-          <h2>Enter Mpesa code to reconnect</h2>
-          <label htmlFor="payment-code">Mpesa Code</label>
+          <h2>Already paid? Reconnect to Wi-Fi</h2>
+          <label htmlFor="payment-code">K NET payment reference</label>
           <input
             id="payment-code"
             type="text"
-            placeholder="Enter Mpesa Code"
+            placeholder="e.g. H437SPUTSS"
             autoCapitalize="characters"
             value={paymentCode}
             onChange={(event) => setPaymentCode(event.target.value)}
             required
           />
           {codeMessage && <p className="hotspot-error" role="alert">{codeMessage}</p>}
-          <button type="submit">Reconnect</button>
+          <button type="submit">Check payment &amp; connect</button>
         </form>
 
         <footer className="hotspot-footer">© {new Date().getFullYear()} · K NET Hotspot</footer>
