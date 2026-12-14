@@ -6,7 +6,7 @@ import type {
   CustomerReceipt,
   WifiTierPlan,
 } from '../types/aura';
-import type { MpesaPaymentStart, MpesaPaymentStatus } from '../lib/mpesaPayments';
+import type { HotspotClientContext, MpesaPaymentStart, MpesaPaymentStatus } from '../lib/mpesaPayments';
 
 function getHotspotLoginUrl() {
   let allowedOrigin: string;
@@ -38,10 +38,73 @@ function getHotspotLoginHandoff() {
   return { loginUrl, chapId, chapChallenge };
 }
 
+function getHotspotClientContext(): HotspotClientContext {
+  const params = new URLSearchParams(window.location.search);
+  return {
+    clientMac: params.get('mac'),
+    clientIp: params.get('ip'),
+  };
+}
+
+function getConnectedDestination(receiptCode: string) {
+  const destination = new URL('/connected', window.location.origin);
+  destination.searchParams.set('receipt', receiptCode);
+  destination.searchParams.set('dst', getPortalDestination());
+  return destination.toString();
+}
+
+function getPortalDestination() {
+  const defaultDestination = new URL('/customer', window.location.origin);
+  const suppliedDestination = new URLSearchParams(window.location.search).get('dst');
+  if (!suppliedDestination) return defaultDestination.toString();
+  try {
+    const destination = new URL(suppliedDestination, window.location.origin);
+    if (!['http:', 'https:'].includes(destination.protocol)) return defaultDestination.toString();
+    if (destination.origin === window.location.origin && destination.pathname.replace(/\/+$/, '') === '/connected') {
+      return defaultDestination.toString();
+    }
+    return destination.toString();
+  } catch {
+    return defaultDestination.toString();
+  }
+}
+
+function isHotspotSessionFresh(access: MpesaPaymentStatus['hotspotAccess']) {
+  if (!access?.sessionActive || !access.sessionCheckedAt) return false;
+  const ageMs = Date.now() - Date.parse(access.sessionCheckedAt);
+  return Number.isFinite(ageMs) && ageMs >= -30_000 && ageMs <= 60_000;
+}
+
+function submitHotspotChapForm(
+  handoff: { loginUrl: URL; chapId: string; chapChallenge: string },
+  username: string,
+  password: string,
+  destination: string,
+) {
+  const form = document.createElement('form');
+  form.method = 'post';
+  form.action = handoff.loginUrl.toString();
+  form.style.display = 'none';
+  const fields: Record<string, string> = {
+    username,
+    password: md5(`${handoff.chapId}${password}${handoff.chapChallenge}`),
+    dst: destination,
+  };
+  Object.entries(fields).forEach(([name, value]) => {
+    const input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = name;
+    input.value = value;
+    form.append(input);
+  });
+  document.body.append(form);
+  form.submit();
+}
+
 interface CustomerBillingViewProps {
   plans: WifiTierPlan[];
   receipt: CustomerReceipt | null;
-  onStartPayment: (phone: string, planId: string) => Promise<MpesaPaymentStart>;
+  onStartPayment: (phone: string, planId: string, context: HotspotClientContext) => Promise<MpesaPaymentStart>;
   onGetPaymentStatus: (receiptCode: string) => Promise<MpesaPaymentStatus>;
   onRedeemVoucher: (code: string) => Promise<CustomerReceipt | null>;
   onReconnectAccount: (account: string) => CustomerReceipt | null;
@@ -85,11 +148,18 @@ export function CustomerBillingView({
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentReceipt, setPaymentReceipt] = useState('');
   const [hotspotAccess, setHotspotAccess] = useState<MpesaPaymentStatus['hotspotAccess']>(null);
+  const [connectionVerification, setConnectionVerification] = useState<
+    'checking' | 'activated' | 'pending' | 'provisioning_failed' | 'payment_failed' | 'not_found'
+  >('checking');
+  const [connectionRetryCount, setConnectionRetryCount] = useState(0);
   const phoneInputRef = useRef<HTMLInputElement>(null);
   const routerLoginSubmitted = useRef<string | null>(null);
 
   const isConnectedPage = window.location.pathname.replace(/\/+$/, '') === '/connected';
+  const connectedReceiptCode = new URLSearchParams(window.location.search).get('receipt')?.trim().toUpperCase() ?? '';
   const selectedPlan = plans.find((plan) => plan.id === selectedPlanId);
+  const hotspotLoginHandoff = paymentState === 'completed' ? getHotspotLoginHandoff() : null;
+  const routerSessionActive = isHotspotSessionFresh(hotspotAccess);
 
   const submitPayment = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -114,7 +184,7 @@ export function CustomerBillingView({
     setPaymentReceipt('');
     setHotspotAccess(null);
     try {
-      const result = await onStartPayment(phone, selectedPlan.id);
+      const result = await onStartPayment(phone, selectedPlan.id, getHotspotClientContext());
       setPaymentReference(result.receiptCode);
       setPaymentState('processing');
     } catch (error) {
@@ -139,12 +209,12 @@ export function CustomerBillingView({
         } else if (result.status === 'failed') {
           setPaymentState('failed');
           setMessage('The M-Pesa request was not completed. You can try again.');
-        } else if (attempts >= 40) {
-          setMessage('Still waiting for M-Pesa confirmation. Check your phone before starting another request.');
+        } else if (attempts >= 80) {
+          setMessage('Still waiting for M-Pesa confirmation. Check your phone, or enter the payment reference below.');
           setPaymentState('idle');
         }
       } catch {
-        if (active && attempts >= 40) {
+        if (active && attempts >= 80) {
           setMessage('Payment status is delayed. Check your phone and enter the M-Pesa code below after paying.');
           setPaymentState('idle');
         }
@@ -159,31 +229,100 @@ export function CustomerBillingView({
   }, [onGetPaymentStatus, paymentPromptOpen, paymentReference, paymentState]);
 
   useEffect(() => {
-    if (!paymentPromptOpen || paymentState !== 'completed' || hotspotAccess?.status !== 'pending' || !paymentReference) return;
+    if (!paymentPromptOpen || paymentState !== 'completed' || !paymentReference) return;
     let active = true;
     let attempts = 0;
+    let finished = false;
     let timer = 0;
-    const pollForHotspotAccess = async () => {
+    const pollForActivation = async () => {
+      if (!active || finished) return;
       attempts += 1;
       try {
         const result = await onGetPaymentStatus(paymentReference);
         if (!active) return;
-        if (result.status === 'completed' && result.hotspotAccess) setHotspotAccess(result.hotspotAccess);
-      } catch {
-        // Retry on the next interval; payment is already confirmed.
+        if (result.status === 'completed') {
+          setHotspotAccess(result.hotspotAccess);
+          if (result.hotspotAccess?.status === 'activated' && isHotspotSessionFresh(result.hotspotAccess)) {
+            finished = true;
+            window.clearInterval(timer);
+            return;
+          }
+        }
+      } catch (error) {
+        setMessage(error instanceof Error
+          ? `Payment is confirmed; router activation status could not be checked: ${error.message}`
+          : 'Payment is confirmed; router activation status could not be checked. Retrying.');
       }
       if (attempts >= 60) {
+        finished = true;
         window.clearInterval(timer);
-        setMessage('Payment is confirmed, but router access is still being prepared. Do not pay again; contact the administrator with your reference.');
+        setMessage('Payment is confirmed, but the router has not confirmed access yet. Do not pay again; use your payment reference to check again or contact support.');
       }
     };
-    void pollForHotspotAccess();
-    timer = window.setInterval(() => { void pollForHotspotAccess(); }, 5000);
+    void pollForActivation();
+    timer = window.setInterval(() => { void pollForActivation(); }, 5000);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [hotspotAccess?.status, onGetPaymentStatus, paymentPromptOpen, paymentReference, paymentState]);
+  }, [onGetPaymentStatus, paymentPromptOpen, paymentReference, paymentState]);
+
+  useEffect(() => {
+    if (!isConnectedPage) return;
+    if (!connectedReceiptCode) {
+      setConnectionVerification('not_found');
+      return;
+    }
+
+    let active = true;
+    let finished = false;
+    let attempts = 0;
+    let timer = 0;
+    const verifyConnection = async () => {
+      if (!active || finished) return;
+      attempts += 1;
+      try {
+        const result = await onGetPaymentStatus(connectedReceiptCode);
+        if (!active) return;
+        if (result.status === 'failed') {
+          setConnectionVerification('payment_failed');
+          finished = true;
+        } else if (
+          result.status === 'completed'
+          && result.hotspotAccess?.status === 'activated'
+          && isHotspotSessionFresh(result.hotspotAccess)
+        ) {
+          setConnectionVerification('activated');
+          finished = true;
+        } else {
+          setConnectionVerification(result.hotspotAccess?.status === 'provisioning_failed' ? 'provisioning_failed' : 'checking');
+        }
+      } catch {
+        if (active) setConnectionVerification('checking');
+      }
+
+      if (attempts >= 40 && !finished) {
+        setConnectionVerification('pending');
+        finished = true;
+      }
+      if (finished) window.clearInterval(timer);
+    };
+
+    setConnectionVerification('checking');
+    void verifyConnection();
+    timer = window.setInterval(() => { void verifyConnection(); }, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [connectedReceiptCode, connectionRetryCount, isConnectedPage, onGetPaymentStatus]);
+
+  useEffect(() => {
+    if (!isConnectedPage || connectionVerification !== 'activated') return;
+    const destination = getPortalDestination();
+    const timer = window.setTimeout(() => window.location.assign(destination), 2500);
+    return () => window.clearTimeout(timer);
+  }, [connectionVerification, isConnectedPage]);
 
   const selectPlan = (planId: string) => {
     setSelectedPlanId(planId);
@@ -262,7 +401,6 @@ export function CustomerBillingView({
       setPhoneEntryOpen(false);
       setPaymentPromptOpen(true);
       setMessage('');
-      routerLoginSubmitted.current = null;
     } catch (error) {
       setCodeMessage(error instanceof Error ? error.message : 'Could not retrieve this payment. Try again.');
     }
@@ -276,49 +414,93 @@ export function CustomerBillingView({
   const continueToHotspotLogin = () => {
     if (!hotspotAccess?.username) return;
     const loginUrl = getHotspotLoginUrl();
-    loginUrl.searchParams.set('dst', new URL('/connected', window.location.origin).toString());
+    loginUrl.searchParams.set('dst', getConnectedDestination(paymentReference));
     loginUrl.searchParams.set('username', hotspotAccess.username);
     window.location.assign(loginUrl.toString());
   };
 
-  useEffect(() => {
-    if (!paymentPromptOpen || paymentState !== 'completed' || hotspotAccess?.status !== 'active' || !hotspotAccess.username || !hotspotAccess.password) return;
+  const submitHotspotChapLogin = () => {
+    if (!hotspotAccess?.username || !hotspotAccess.password) return;
     const handoff = getHotspotLoginHandoff();
     if (!handoff) return;
+    submitHotspotChapForm(
+      handoff,
+      hotspotAccess.username,
+      hotspotAccess.password,
+      getConnectedDestination(paymentReference),
+    );
+  };
+
+  useEffect(() => {
+    if (
+      !paymentPromptOpen
+      || paymentState !== 'completed'
+      || !(
+        (hotspotAccess?.status === 'provisioning' && hotspotAccess.routerUserReady)
+        || (hotspotAccess?.status === 'activated' && !isHotspotSessionFresh(hotspotAccess))
+      )
+      || !hotspotAccess.username
+      || !hotspotAccess.password
+    ) return;
+    const handoff = getHotspotLoginHandoff();
+    if (!handoff || handoff.loginUrl.protocol !== 'https:') return;
     const attemptKey = `${paymentReference}:${hotspotAccess.username}`;
     if (routerLoginSubmitted.current === attemptKey) return;
     routerLoginSubmitted.current = attemptKey;
-
-    const form = document.createElement('form');
-    form.method = 'post';
-    form.action = handoff.loginUrl.toString();
-    form.style.display = 'none';
-    const fields: Record<string, string> = {
-      username: hotspotAccess.username,
-      password: md5(`${handoff.chapId}${hotspotAccess.password}${handoff.chapChallenge}`),
-      dst: new URL('/connected', window.location.origin).toString(),
-    };
-    Object.entries(fields).forEach(([name, value]) => {
-      const input = document.createElement('input');
-      input.type = 'hidden';
-      input.name = name;
-      input.value = value;
-      form.append(input);
-    });
-    document.body.append(form);
-    form.submit();
+    submitHotspotChapForm(
+      handoff,
+      hotspotAccess.username,
+      hotspotAccess.password,
+      getConnectedDestination(paymentReference),
+    );
   }, [hotspotAccess, paymentPromptOpen, paymentReference, paymentState]);
 
   if (isConnectedPage) {
+    const connectedCopy = {
+      checking: {
+        title: 'Checking your connection',
+        body: 'Payment is being checked against the router. This page will update only after MikroTik confirms an active HotSpot session.',
+      },
+      activated: {
+        title: 'You’re connected',
+        body: 'MikroTik confirmed an active HotSpot session for this payment.',
+      },
+      pending: {
+        title: 'Connection still pending',
+        body: 'Payment may be confirmed, but the router has not confirmed an active session yet. Do not pay again.',
+      },
+      provisioning_failed: {
+        title: 'Connection delayed',
+        body: 'Payment is confirmed, but router provisioning has not completed. It will be retried; do not pay again.',
+      },
+      payment_failed: {
+        title: 'Payment not completed',
+        body: 'This payment was not confirmed. Check the M-Pesa message before trying another payment.',
+      },
+      not_found: {
+        title: 'Payment reference required',
+        body: 'This page needs the payment reference to verify router authorization.',
+      },
+    }[connectionVerification];
+
     return (
       <div className="customer-page">
         <main className="connected-page">
           <section className="connected-card" role="status" aria-live="polite">
-            <span className="connected-icon"><CheckCircle2 size={34} aria-hidden="true" /></span>
+            {connectionVerification === 'activated' && <span className="connected-icon"><CheckCircle2 size={34} aria-hidden="true" /></span>}
             <span className="checkout-step-label">K NET HOTSPOT</span>
-            <h1>You’re connected</h1>
-            <p>The MikroTik accepted your HotSpot login. Your internet package is active on this device.</p>
-            <a className="mpesa-confirm-button connected-return" href="/customer">Continue browsing</a>
+            <h1>{connectedCopy.title}</h1>
+            <p>{connectedCopy.body}</p>
+            {connectionVerification === 'pending' || connectionVerification === 'provisioning_failed' ? (
+              <button
+                type="button"
+                className="mpesa-confirm-button connected-return"
+                onClick={() => setConnectionRetryCount((count) => count + 1)}
+              >
+                Check again
+              </button>
+            ) : null}
+            <a className="mpesa-confirm-button connected-return" href={getPortalDestination()}>Continue browsing</a>
           </section>
         </main>
       </div>
@@ -394,14 +576,42 @@ export function CustomerBillingView({
               </div>
               {paymentReference && <p className="mpesa-service-note">Reference: <strong>{paymentReference}</strong>{paymentReceipt ? ` · M-Pesa code: ${paymentReceipt}` : ''}</p>}
               {message && <p className="hotspot-error" role="status">{message}</p>}
-              {paymentState === 'completed' && hotspotAccess?.status === 'pending' && <p className="mpesa-service-note">Payment is confirmed. The router is preparing your HotSpot login; keep this page open for a moment.</p>}
-              {paymentState === 'completed' && hotspotAccess?.status === 'active' && (
+              {paymentState === 'completed' && (hotspotAccess?.status === 'pending' || hotspotAccess?.status === 'payment_confirmed') && (
+                <p className="mpesa-service-note">Payment is confirmed. The router is preparing your HotSpot account; keep this page open and do not pay again.</p>
+              )}
+              {paymentState === 'completed' && hotspotAccess?.status === 'provisioning' && !hotspotAccess.routerUserReady && (
+                <p className="mpesa-service-note">Payment is confirmed. The router is provisioning your package; this page will continue checking.</p>
+              )}
+              {paymentState === 'completed' && hotspotAccess?.status === 'provisioning_failed' && (
+                <p className="mpesa-service-note">Payment is confirmed, but the router reported a provisioning issue. Automatic retry is in progress; do not pay again.</p>
+              )}
+              {paymentState === 'completed' && hotspotAccess?.status === 'activated' && routerSessionActive && (
+                <p className="mpesa-service-note" role="status">MikroTik confirmed an active HotSpot session. Your package is connected.</p>
+              )}
+              {paymentState === 'completed' && hotspotAccess?.status === 'activated' && !routerSessionActive && (
+                <p className="mpesa-service-note">This package was activated previously, but MikroTik has not recently confirmed an active session. Reconnect using the sign-in option below; do not pay again.</p>
+              )}
+              {paymentState === 'completed' && (
+                (hotspotAccess?.status === 'provisioning' && hotspotAccess.routerUserReady)
+                || (hotspotAccess?.status === 'activated' && !routerSessionActive)
+              ) && (
                 <div className="mpesa-service-note">
-                  {getHotspotLoginHandoff() ? (
-                    <p role="status">Payment confirmed. Your package is ready; we’re connecting this device to the K NET Wi‑Fi now.</p>
+                  {hotspotLoginHandoff ? (
+                    hotspotLoginHandoff.loginUrl.protocol === 'https:' ? (
+                      <>
+                        <p role="status">Secure Wi-Fi sign-in is starting. The page will confirm the connection after MikroTik authorizes it.</p>
+                        <button type="button" className="mpesa-confirm-button hotspot-connect-button" onClick={submitHotspotChapLogin}>Retry Wi-Fi sign-in</button>
+                      </>
+                    ) : (
+                      <>
+                        <p role="status">Your HotSpot account is ready. The router has not confirmed an active session yet.</p>
+                        <p className="hotspot-http-warning" role="note">The router sign-in uses an unencrypted HTTP connection. Continue only on trusted K NET Wi-Fi. Your M-Pesa PIN is not sent; your browser may show an additional security warning.</p>
+                        <button type="button" className="mpesa-confirm-button hotspot-connect-button" onClick={submitHotspotChapLogin}>Continue to Wi-Fi login</button>
+                      </>
+                    )
                   ) : (
                     <>
-                      <p>Your package is ready. This page was not opened by the K NET captive portal, so sign in to Wi‑Fi with these details:</p>
+                      <p>Your HotSpot account is ready, but the router has not confirmed an active session yet. This page was not opened by the K NET captive portal, so sign in to Wi-Fi with these details:</p>
                       <p>Username: <strong>{hotspotAccess.username}</strong></p>
                       <p>Password: <strong>{hotspotAccess.password}</strong></p>
                       <button type="button" className="mpesa-confirm-button hotspot-connect-button" onClick={continueToHotspotLogin}>Continue to Wi‑Fi sign in</button>
@@ -409,7 +619,7 @@ export function CustomerBillingView({
                   )}
                 </div>
               )}
-              {paymentState === 'completed' && !hotspotAccess && <p className="mpesa-service-note">Payment is confirmed, but HotSpot access has not been issued yet. Do not pay again; contact the administrator with your reference.</p>}
+              {paymentState === 'completed' && !hotspotAccess && <p className="mpesa-service-note">Payment is confirmed, but the router access record is not available yet. Do not pay again; use your payment reference to check again or contact support.</p>}
               {paymentState !== 'starting' && paymentState !== 'processing' && (
                 <button type="button" className="mpesa-confirm-button" onClick={() => {
                   setPaymentPromptOpen(false);

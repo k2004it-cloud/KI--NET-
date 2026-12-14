@@ -7,6 +7,18 @@ export interface MpesaPaymentStart {
   message: string;
 }
 
+export interface HotspotClientContext {
+  clientMac: string | null;
+  clientIp: string | null;
+}
+
+export type HotspotActivationStatus =
+  | 'pending'
+  | 'payment_confirmed'
+  | 'provisioning'
+  | 'activated'
+  | 'provisioning_failed';
+
 export interface MpesaPaymentStatus {
   receiptCode: string;
   status: PaymentStatus;
@@ -14,16 +26,30 @@ export interface MpesaPaymentStatus {
   planName: string;
   amountKsh: number;
   hotspotAccess: {
-    status: 'pending' | 'active';
+    status: HotspotActivationStatus;
     username?: string;
     password?: string;
+    routerUserReady: boolean;
+    failureReason: string | null;
+    sessionActive: boolean;
+    sessionCheckedAt: string | null;
   } | null;
 }
 
-export async function startMpesaPayment(phone: string, planId: string): Promise<MpesaPaymentStart> {
+export async function startMpesaPayment(
+  phone: string,
+  planId: string,
+  clientContext?: HotspotClientContext,
+): Promise<MpesaPaymentStart> {
   if (!supabase) throw new Error('Payment service is not configured.');
   const { data, error } = await supabase.functions.invoke('mpesa-stk-push', {
-    body: { action: 'initiate', phone, planId },
+    body: {
+      action: 'initiate',
+      phone,
+      planId,
+      clientMac: clientContext?.clientMac ?? null,
+      clientIp: clientContext?.clientIp ?? null,
+    },
   });
   if (error) throw new Error('Could not contact the payment service. Please try again.');
   if (!data || typeof data.receiptCode !== 'string' || data.status !== 'processing') {

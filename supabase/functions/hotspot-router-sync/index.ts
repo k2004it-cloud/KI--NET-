@@ -28,40 +28,66 @@ Deno.serve(async (request: Request) => {
   });
 
   if (action === 'claim') {
-    const { data, error } = await service.from('hotspot_access')
-      .select('transaction_id,username,password,duration_hours,device_limit,rate_limit')
-      .eq('status', 'pending')
-      .order('created_at', { ascending: true })
-      .limit(1)
-      .maybeSingle();
+    const { data, error } = await service.rpc('claim_hotspot_access');
     if (error) {
-      console.error('Could not read pending HotSpot activations.', error.message);
+      console.error('Could not claim a HotSpot activation.', error.message);
       return reply('SYNC_ERROR', 503);
     }
-    if (!data) return reply('NONE');
+    const activation = Array.isArray(data) ? data[0] : data;
+    if (!activation) return reply('NONE');
 
     return reply([
-      data.transaction_id,
-      data.username,
-      data.password,
-      `${data.duration_hours}h`,
-      data.device_limit,
-      data.rate_limit,
+      activation.transaction_id,
+      activation.username,
+      activation.password,
+      `${activation.duration_hours}h`,
+      activation.device_limit,
+      activation.rate_limit,
+      activation.client_mac ?? 'none',
     ].join('|'));
   }
 
-  if (action === 'complete') {
+  if (action === 'ready') {
     const activationId = url.searchParams.get('activation_id') ?? '';
     if (!/^[0-9a-f-]{36}$/i.test(activationId)) return reply('INVALID_ACTIVATION', 400);
 
     const { data, error } = await service.from('hotspot_access')
-      .update({ status: 'active', activated_at: new Date().toISOString() })
+      .update({ router_user_ready_at: new Date().toISOString(), last_error: null })
       .eq('transaction_id', activationId)
-      .eq('status', 'pending')
+      .eq('status', 'provisioning')
       .select('transaction_id')
       .maybeSingle();
     if (error) {
-      console.error('Could not acknowledge HotSpot activation.', error.message);
+      console.error('Could not acknowledge HotSpot user provisioning.', error.message);
+      return reply('SYNC_ERROR', 503);
+    }
+    if (data) return reply('OK');
+
+    const { data: existing, error: lookupError } = await service.from('hotspot_access')
+      .select('status,router_user_ready_at')
+      .eq('transaction_id', activationId)
+      .maybeSingle();
+    if (lookupError) {
+      console.error('Could not verify HotSpot user provisioning.', lookupError.message);
+      return reply('SYNC_ERROR', 503);
+    }
+    return existing?.status === 'provisioning' && existing.router_user_ready_at ? reply('OK') : reply('NOT_FOUND', 404);
+  }
+
+  if (action === 'fail') {
+    const activationId = url.searchParams.get('activation_id') ?? '';
+    const reason = url.searchParams.get('reason') ?? '';
+    if (!/^[0-9a-f-]{36}$/i.test(activationId)) return reply('INVALID_ACTIVATION', 400);
+    if (!['profile_error', 'user_error', 'routeros_error'].includes(reason)) return reply('INVALID_REASON', 400);
+
+    const { data, error } = await service.from('hotspot_access')
+      .update({ status: 'provisioning_failed', last_error: reason })
+      .eq('transaction_id', activationId)
+      .eq('status', 'provisioning')
+      .select('transaction_id')
+      .maybeSingle();
+    if (error) {
+      console.error('Could not record HotSpot provisioning failure.', error.message);
       return reply('SYNC_ERROR', 503);
     }
     if (data) return reply('OK');
@@ -71,10 +97,80 @@ Deno.serve(async (request: Request) => {
       .eq('transaction_id', activationId)
       .maybeSingle();
     if (lookupError) {
+      console.error('Could not verify HotSpot provisioning failure.', lookupError.message);
+      return reply('SYNC_ERROR', 503);
+    }
+    return existing?.status === 'provisioning_failed' ? reply('OK') : reply('NOT_READY', 409);
+  }
+
+  if (action === 'complete') {
+    const activationId = url.searchParams.get('activation_id') ?? '';
+    const activeMac = normalizeMac(url.searchParams.get('mac') ?? '');
+    const activeIp = normalizeIpv4(url.searchParams.get('ip') ?? '');
+    if (!/^[0-9a-f-]{36}$/i.test(activationId)) return reply('INVALID_ACTIVATION', 400);
+    if (!activeMac) return reply('INVALID_SESSION', 400);
+
+    const { data: access, error: accessError } = await service.from('hotspot_access')
+      .select('status,client_mac,router_user_ready_at,active_mac')
+      .eq('transaction_id', activationId)
+      .maybeSingle();
+    if (accessError) {
+      console.error('Could not verify HotSpot activation.', accessError.message);
+      return reply('SYNC_ERROR', 503);
+    }
+    if (!access) return reply('NOT_FOUND', 404);
+    if (access.status === 'activated') {
+      if (access.active_mac !== activeMac) return reply('DEVICE_MISMATCH', 409);
+      const { data: sessionUpdated, error: sessionError } = await service.from('hotspot_access')
+        .update({
+          session_active: true,
+          session_checked_at: new Date().toISOString(),
+          active_ip: activeIp,
+        })
+        .eq('transaction_id', activationId)
+        .eq('status', 'activated')
+        .select('transaction_id')
+        .maybeSingle();
+      if (sessionError) {
+        console.error('Could not refresh HotSpot active session.', sessionError.message);
+        return reply('SYNC_ERROR', 503);
+      }
+      return sessionUpdated ? reply('OK') : reply('NOT_ACTIVATED', 409);
+    }
+    if (access.status !== 'provisioning' || !access.router_user_ready_at) return reply('NOT_READY', 409);
+    if (access.client_mac && access.client_mac !== activeMac) return reply('DEVICE_MISMATCH', 409);
+
+    const { data, error } = await service.from('hotspot_access')
+      .update({
+        status: 'activated',
+        activated_at: new Date().toISOString(),
+        active_mac: activeMac,
+        active_ip: activeIp,
+        session_active: true,
+        session_checked_at: new Date().toISOString(),
+        last_error: null,
+      })
+      .eq('transaction_id', activationId)
+      .eq('status', 'provisioning')
+      .select('transaction_id')
+      .maybeSingle();
+    if (error) {
+      console.error('Could not acknowledge HotSpot activation.', error.message);
+      return reply('SYNC_ERROR', 503);
+    }
+    if (data) return reply('OK');
+
+    const { data: existing, error: lookupError } = await service.from('hotspot_access')
+      .select('status,active_mac')
+      .eq('transaction_id', activationId)
+      .maybeSingle();
+    if (lookupError) {
       console.error('Could not verify HotSpot activation acknowledgement.', lookupError.message);
       return reply('SYNC_ERROR', 503);
     }
-    return existing?.status === 'active' ? reply('OK') : reply('NOT_FOUND', 404);
+    return existing?.status === 'activated' && existing.active_mac === activeMac
+      ? reply('OK')
+      : reply('NOT_READY', 409);
   }
 
   return reply('INVALID_ACTION', 400);
@@ -89,6 +185,17 @@ function constantTimeEqual(expected: string, supplied: string) {
     difference |= expectedBytes[index] ^ suppliedBytes[index];
   }
   return difference === 0;
+}
+
+function normalizeMac(value: string) {
+  const normalized = value.trim().replace(/-/g, ':').toLowerCase();
+  return /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(normalized) ? normalized : null;
+}
+
+function normalizeIpv4(value: string) {
+  const parts = value.trim().split('.');
+  if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part) || Number(part) > 255)) return null;
+  return parts.map((part) => String(Number(part))).join('.');
 }
 
 function reply(body: string, status = 200) {

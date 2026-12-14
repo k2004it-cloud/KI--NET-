@@ -39,19 +39,45 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
   const consumerKey = Deno.env.get('MPESA_CONSUMER_KEY');
   const consumerSecret = Deno.env.get('MPESA_CONSUMER_SECRET');
   const shortcode = Deno.env.get('MPESA_SHORTCODE');
+  const partyB = Deno.env.get('MPESA_PARTY_B')?.trim();
   const passkey = Deno.env.get('MPESA_PASSKEY');
-  const environment = Deno.env.get('MPESA_ENVIRONMENT')?.toLowerCase();
+  const environment = Deno.env.get('MPESA_ENVIRONMENT')?.trim().toLowerCase();
+  const apiHost = environment === 'sandbox'
+    ? 'https://sandbox.safaricom.co.ke'
+    : environment === 'production'
+      ? 'https://api.safaricom.co.ke'
+      : null;
+  const shortcodeType = Deno.env.get('MPESA_SHORTCODE_TYPE')?.trim().toLowerCase();
+  const transactionType = shortcodeType === 'paybill'
+    ? 'CustomerPayBillOnline'
+    : shortcodeType === 'till'
+      ? 'CustomerBuyGoodsOnline'
+      : environment === 'sandbox' && !shortcodeType
+        ? 'CustomerPayBillOnline'
+        : null;
+  if (!apiHost) {
+    return json({ error: 'Set MPESA_ENVIRONMENT to sandbox or production.' }, 503);
+  }
+  if (!transactionType) {
+    return json({ error: 'Set MPESA_SHORTCODE_TYPE to paybill or till.' }, 503);
+  }
   if (!consumerKey || !consumerSecret || !shortcode || !passkey) {
     return json({ error: 'M-Pesa service is not fully configured.' }, 503);
   }
-  if (environment !== 'sandbox') {
-    return json({ error: 'This payment integration is currently restricted to Daraja Sandbox.' }, 503);
+  if (!partyB) {
+    return json({ error: 'Set MPESA_PARTY_B to the PartyB value registered for this shortcode.' }, 503);
   }
 
   const planId = typeof body.planId === 'string' ? body.planId.trim() : '';
   const phone = normalizePhone(typeof body.phone === 'string' ? body.phone : '');
+  const rawClientMac = typeof body.clientMac === 'string' ? body.clientMac : '';
+  const clientMac = normalizeMac(rawClientMac);
+  const clientIp = normalizeIpv4(typeof body.clientIp === 'string' ? body.clientIp : '');
   if (!/^[A-Za-z0-9_-]{1,40}$/.test(planId) || !phone) {
     return json({ error: 'Choose a valid package and enter a valid Kenyan M-Pesa number.' }, 400);
+  }
+  if (rawClientMac && !clientMac) {
+    return json({ error: 'The HotSpot device address is invalid. Reopen the Wi-Fi portal and try again.' }, 400);
   }
 
   const originIp = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
@@ -102,6 +128,8 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
       plan_uplink_mbps: plan.uplink_mbps,
       status: 'processing',
       callback_token: callbackToken,
+      hotspot_client_mac: clientMac,
+      hotspot_client_ip: clientIp,
     })
     .select('id')
     .single();
@@ -111,7 +139,6 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
   }
 
   try {
-    const apiHost = 'https://sandbox.safaricom.co.ke';
     const authResponse = await fetch(`${apiHost}/oauth/v1/generate?grant_type=client_credentials`, {
       headers: { Authorization: `Basic ${btoa(`${consumerKey}:${consumerSecret}`)}` },
     });
@@ -133,10 +160,10 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
         BusinessShortCode: shortcode,
         Password: btoa(`${shortcode}${passkey}${timestamp}`),
         Timestamp: timestamp,
-        TransactionType: 'CustomerPayBillOnline',
+        TransactionType: transactionType,
         Amount: plan.price_ksh,
         PartyA: phone,
-        PartyB: shortcode,
+        PartyB: partyB,
         PhoneNumber: phone,
         CallBackURL: callbackUrl.toString(),
         AccountReference: receiptCode,
@@ -192,6 +219,10 @@ async function handleCallback(request: Request, service: ReturnType<typeof creat
   if (transaction.status !== 'processing') return json({ ResultCode: 0, ResultDesc: 'Callback already handled.' }, 200);
 
   if (resultCode !== 0) {
+    const resultDescription = typeof stk?.ResultDesc === 'string'
+      ? stk.ResultDesc.replace(/\+?\d[\d\s-]{6,}\d/g, '[redacted]').replace(/[\r\n\t]+/g, ' ').slice(0, 160)
+      : '';
+    console.warn('M-Pesa callback reported a failed payment.', { resultCode, resultDescription });
     await service.from('transactions').update({ status: 'failed' }).eq('id', transaction.id).eq('status', 'processing');
     return json({ ResultCode: 0, ResultDesc: 'Callback received.' }, 200);
   }
@@ -223,34 +254,125 @@ async function handleStatus(service: ReturnType<typeof createClient>, body: Json
   const receiptCode = typeof body.receiptCode === 'string' ? body.receiptCode.trim().toUpperCase() : '';
   if (!/^[A-Z0-9]{10}$/.test(receiptCode)) return json({ error: 'Payment reference is invalid.' }, 400);
   const { data, error } = await service.from('transactions')
-    .select('id,receipt_code,status,provider_receipt_number,plan_name,amount_ksh')
+    .select('id,receipt_code,status,provider_receipt_number,provider_checkout_id,plan_name,amount_ksh')
     .eq('receipt_code', receiptCode)
     .maybeSingle();
   if (error || !data) return json({ error: 'Payment was not found.' }, 404);
 
-  let hotspotAccess: { status: 'pending' | 'active'; username?: string; password?: string } | null = null;
-  if (data.status === 'completed') {
+  if (data.status === 'processing' && typeof data.provider_checkout_id === 'string') {
+    await reconcileStkTransaction(service, data);
+  }
+
+  let refreshed = data;
+  if (data.status === 'processing') {
+    const { data: latest, error: refreshError } = await service.from('transactions')
+      .select('id,receipt_code,status,provider_receipt_number,provider_checkout_id,plan_name,amount_ksh')
+      .eq('receipt_code', receiptCode)
+      .maybeSingle();
+    if (!refreshError && latest) refreshed = latest;
+  }
+
+  let hotspotAccess: {
+    status: 'pending' | 'payment_confirmed' | 'provisioning' | 'activated' | 'provisioning_failed';
+    username: string;
+    password: string;
+    routerUserReady: boolean;
+    failureReason: string | null;
+  } | null = null;
+  if (refreshed.status === 'completed') {
     const { data: access, error: accessError } = await service.from('hotspot_access')
-      .select('username,password,status')
-      .eq('transaction_id', data.id)
+      .select('username,password,status,router_user_ready_at,last_error,session_active,session_checked_at')
+      .eq('transaction_id', refreshed.id)
       .maybeSingle();
     if (accessError) {
       console.error('Could not read HotSpot activation state.', accessError.message);
     } else if (access) {
-      hotspotAccess = access.status === 'active'
-        ? { status: 'active', username: access.username, password: access.password }
-        : { status: 'pending' };
+      if (isHotspotActivationStatus(access.status)) {
+        const checkedAt = access.session_checked_at;
+        const checkedAgeMs = typeof checkedAt === 'string' ? Date.now() - Date.parse(checkedAt) : Number.POSITIVE_INFINITY;
+        const sessionCheckIsFresh = Number.isFinite(checkedAgeMs) && checkedAgeMs >= -30_000 && checkedAgeMs <= 60_000;
+        hotspotAccess = {
+          status: access.status,
+          username: access.username,
+          password: access.password,
+          routerUserReady: Boolean(access.router_user_ready_at),
+          failureReason: access.last_error,
+          sessionActive: Boolean(access.session_active && sessionCheckIsFresh),
+          sessionCheckedAt: typeof checkedAt === 'string' ? checkedAt : null,
+        };
+      } else {
+        console.error('HotSpot access row has an unknown activation status.', access.status);
+      }
     }
   }
 
   return json({
-    receiptCode: data.receipt_code,
-    status: data.status,
-    mpesaReceipt: data.provider_receipt_number,
-    planName: data.plan_name,
-    amountKsh: data.amount_ksh,
+    receiptCode: refreshed.receipt_code,
+    status: refreshed.status,
+    mpesaReceipt: refreshed.provider_receipt_number,
+    planName: refreshed.plan_name,
+    amountKsh: refreshed.amount_ksh,
     hotspotAccess,
   }, 200);
+}
+
+async function reconcileStkTransaction(
+  service: ReturnType<typeof createClient>,
+  transaction: JsonRecord,
+) {
+  const consumerKey = Deno.env.get('MPESA_CONSUMER_KEY');
+  const consumerSecret = Deno.env.get('MPESA_CONSUMER_SECRET');
+  const shortcode = Deno.env.get('MPESA_SHORTCODE');
+  const passkey = Deno.env.get('MPESA_PASSKEY');
+  const environment = Deno.env.get('MPESA_ENVIRONMENT')?.trim().toLowerCase();
+  const apiHost = environment === 'sandbox'
+    ? 'https://sandbox.safaricom.co.ke'
+    : environment === 'production'
+      ? 'https://api.safaricom.co.ke'
+      : null;
+  if (!consumerKey || !consumerSecret || !shortcode || !passkey || !apiHost) return;
+
+  try {
+    const authResponse = await fetch(`${apiHost}/oauth/v1/generate?grant_type=client_credentials`, {
+      headers: { Authorization: `Basic ${btoa(`${consumerKey}:${consumerSecret}`)}` },
+    });
+    const authData = await authResponse.json();
+    if (!authResponse.ok || typeof authData.access_token !== 'string') return;
+
+    const timestamp = mpesaTimestamp();
+    const queryResponse = await fetch(`${apiHost}/mpesa/stkpushquery/v1/query`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${authData.access_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        BusinessShortCode: shortcode,
+        Password: btoa(`${shortcode}${passkey}${timestamp}`),
+        Timestamp: timestamp,
+        CheckoutRequestID: transaction.provider_checkout_id,
+      }),
+    });
+    const queryData = await queryResponse.json();
+    if (!queryResponse.ok) return;
+
+    const resultCode = Number(queryData.ResultCode);
+    if (resultCode === 0) {
+      await service.from('transactions').update({
+        status: 'completed',
+        confirmed_at: new Date().toISOString(),
+      }).eq('id', transaction.id).eq('status', 'processing');
+      return;
+    }
+
+    if (Number.isInteger(resultCode) && resultCode !== 4999) {
+      await service.from('transactions').update({
+        status: 'failed',
+      }).eq('id', transaction.id).eq('status', 'processing');
+    }
+  } catch (error) {
+    console.error('M-Pesa status reconciliation failed.', error instanceof Error ? error.message : 'Unknown error');
+  }
 }
 
 function normalizePhone(value: string) {
@@ -258,6 +380,17 @@ function normalizePhone(value: string) {
   if (digits.startsWith('0')) digits = `254${digits.slice(1)}`;
   if (digits.startsWith('7') || digits.startsWith('1')) digits = `254${digits}`;
   return /^254[17]\d{8}$/.test(digits) ? digits : '';
+}
+
+function normalizeMac(value: string) {
+  const normalized = value.trim().replace(/-/g, ':').toLowerCase();
+  return /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(normalized) ? normalized : null;
+}
+
+function normalizeIpv4(value: string) {
+  const parts = value.trim().split('.');
+  if (parts.length !== 4 || parts.some((part) => !/^\d{1,3}$/.test(part) || Number(part) > 255)) return null;
+  return parts.map((part) => String(Number(part))).join('.');
 }
 
 function mpesaTimestamp() {
@@ -274,6 +407,13 @@ function randomCode() {
 async function sha256(value: string) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function isHotspotActivationStatus(
+  status: unknown,
+): status is 'pending' | 'payment_confirmed' | 'provisioning' | 'activated' | 'provisioning_failed' {
+  return typeof status === 'string'
+    && ['pending', 'payment_confirmed', 'provisioning', 'activated', 'provisioning_failed'].includes(status);
 }
 
 function json(body: JsonRecord, status: number) {

@@ -1561,6 +1561,19 @@
   margin-top: 10px;
 }
 
+.hotspot-http-warning {
+  width: 100%;
+  margin: 10px 0;
+  padding: 11px 12px;
+  border: 1px solid rgba(255, 211, 105, 0.35);
+  border-radius: 9px;
+  background: rgba(255, 211, 105, 0.08);
+  color: #f0d99d;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+}
+
 .mpesa-cancel-button {
   border: 1px solid rgba(202, 222, 242, 0.28);
   background: transparent;

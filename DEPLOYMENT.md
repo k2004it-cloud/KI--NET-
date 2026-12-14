@@ -28,9 +28,9 @@ The Supabase publishable key is intended for browser use. Never add a Supabase s
 
 Environment-variable changes apply to new deployments, so redeploy after saving them.
 
-## M-Pesa sandbox checkout
+## M-Pesa Daraja checkout
 
-The `mpesa-stk-push` Edge Function reads `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`, `MPESA_PASSKEY`, and `MPESA_ENVIRONMENT` from Supabase Edge Function secrets. Keep `MPESA_ENVIRONMENT=sandbox` while testing. This function is intentionally restricted to Safaricom's sandbox host.
+The `mpesa-stk-push` Edge Function reads `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`, `MPESA_PASSKEY`, `MPESA_ENVIRONMENT`, and (for Production) `MPESA_SHORTCODE_TYPE` from Supabase Edge Function secrets. `MPESA_ENVIRONMENT=sandbox` uses `https://sandbox.safaricom.co.ke`; `production` uses `https://api.safaricom.co.ke`. Set `MPESA_SHORTCODE_TYPE=paybill` for a PayBill or `till` for a Buy Goods Till. Sandbox preserves the existing PayBill default if the type is omitted; Production fails closed unless the type is explicitly set. Never put Daraja credentials in a `VITE_` variable.
 
 From the project folder, apply the transaction callback-token migration and deploy the function:
 
@@ -41,9 +41,9 @@ npx supabase@latest functions deploy mpesa-stk-push --no-verify-jwt --remote
 
 If PowerShell says `supabase` is not recognized, use the `npx` commands above. They may prompt to download the CLI; approve the CLI package install, then review the displayed Supabase project and migration summary before confirming the hosted database change.
 
-JWT verification is disabled for this guest-checkout endpoint so it can receive both browser requests and Safaricom callbacks. The function validates the package against the database, limits attempts by caller IP and phone, and requires a per-transaction callback token. Do not deploy a modified version with production credentials or a production Safaricom host without a separate security review.
+JWT verification is disabled for this guest-checkout endpoint so it can receive both browser requests and Safaricom callbacks. The function validates the package against the database, limits attempts by caller IP and phone, and requires a per-transaction callback token. Keep the environment in Sandbox until the business account holder has approved live payments, production credentials are issued and stored as Supabase secrets, and the production integration has passed a separate security review. Do not deploy or switch `MPESA_ENVIRONMENT` to `production` before those steps are complete.
 
-The customer page invokes the Edge Function and polls its transaction status. A confirmed payment is recorded in the billing database. Automatic Wi-Fi access activation still requires the router/network integration.
+The customer page invokes the Edge Function and continues polling activation after payment. Apply the HotSpot activation lifecycle migration, deploy both `mpesa-stk-push` and `hotspot-router-sync`, deploy the frontend, and import the revised private MikroTik sync template as described in `supabase/README.md`. The customer is shown as connected only after a recent MikroTik active-session confirmation. Automatic CHAP login requires the router login endpoint to use HTTPS with a browser-trusted certificate; HTTP requires an explicit customer action.
 
 ## Link and deploy after creating the Vercel account
 

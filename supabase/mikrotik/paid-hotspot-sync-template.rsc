@@ -7,6 +7,29 @@
     :local routerToken "REPLACE_WITH_HOTSPOT_ROUTER_TOKEN"
     :local supabaseKey "REPLACE_WITH_SUPABASE_PUBLISHABLE_KEY"
     :local requestHeader ("apikey: " . $supabaseKey . ",x-router-token: " . $routerToken)
+
+    :foreach activeId in=[/ip hotspot active find] do={
+        :local activeUsername [/ip hotspot active get $activeId user]
+        :local userIds [/ip hotspot user find where name=$activeUsername]
+        :if ([:len $userIds] > 0) do={
+            :local userComment [/ip hotspot user get [:pick $userIds 0] comment]
+            :local commentMarker [:find $userComment "K NET payment "]
+            :if ($commentMarker = 0) do={
+                :local activationId [:pick $userComment 14 [:len $userComment]]
+                :local activeMac [:tolower [/ip hotspot active get $activeId mac-address]]
+                :local activeIp [/ip hotspot active get $activeId address]
+                :do {
+                    :local heartbeat [/tool fetch url=($apiUrl . "?action=complete&activation_id=" . $activationId . "&mac=" . $activeMac . "&ip=" . $activeIp) http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes]
+                    :if ((($heartbeat->"status") != "finished") || (($heartbeat->"data") != "OK")) do={
+                        :log warning "K NET HotSpot sync: active session heartbeat was rejected"
+                    }
+                } on-error={
+                    :log warning "K NET HotSpot sync: active session heartbeat failed"
+                }
+            }
+        }
+    }
+
     :local response [/tool fetch url=($apiUrl . "?action=claim") http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes]
 
     :if (($response->"status") != "finished") do={
@@ -39,20 +62,84 @@
     :local p5 [:find $rest4 "|"]
     :if ([:typeof $p5] = "nil") do={ :log error "K NET HotSpot sync: invalid device limit field"; :return }
     :local sharedUsers [:tonum [:pick $rest4 0 $p5]]
-    :local rateLimit [:pick $rest4 ($p5 + 1) [:len $rest4]]
+    :local rest5 [:pick $rest4 ($p5 + 1) [:len $rest4]]
+    :local p6 [:find $rest5 "|"]
+    :if ([:typeof $p6] = "nil") do={ :log error "K NET HotSpot sync: invalid rate limit field"; :return }
+    :local rateLimit [:pick $rest5 0 $p6]
+    :local clientMac [:pick $rest5 ($p6 + 1) [:len $rest5]]
     :local profileName ("knet-" . [:pick $activationId 0 12])
 
-    :if ([:len [/ip hotspot user profile find where name=$profileName]] = 0) do={
-        /ip hotspot user profile add name=$profileName shared-users=$sharedUsers rate-limit=$rateLimit
+    :local profileIds [/ip hotspot user profile find where name=$profileName]
+    :local profileReady true
+    :do {
+        :if ([:len $profileIds] = 0) do={
+            /ip hotspot user profile add name=$profileName shared-users=$sharedUsers rate-limit=$rateLimit
+        } else={
+            /ip hotspot user profile set [:pick $profileIds 0] shared-users=$sharedUsers rate-limit=$rateLimit
+        }
+    } on-error={
+        :set profileReady false
     }
-    :if ([:len [/ip hotspot user find where name=$username]] = 0) do={
-        /ip hotspot user add name=$username password=$password limit-uptime=$duration profile=$profileName comment=("K NET payment " . $activationId)
+    :if ($profileReady = false) do={
+        :log error "K NET HotSpot sync: profile provisioning failed"
+        /tool fetch url=($apiUrl . "?action=fail&activation_id=" . $activationId . "&reason=profile_error") http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes
+        :return
     }
 
-    :local acknowledgement [/tool fetch url=($apiUrl . "?action=complete&activation_id=" . $activationId) http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes]
-    :if ((($acknowledgement->"status") != "finished") || (($acknowledgement->"data") != "OK")) do={
-        :log warning "K NET HotSpot sync: activation acknowledgement failed; it will retry"
+    :local userIds [/ip hotspot user find where name=$username]
+    :local provisioned true
+    :local userComment ("K NET payment " . $activationId)
+    :do {
+        :if ([:len $userIds] = 0) do={
+            /ip hotspot user add name=$username password=$password limit-uptime=$duration profile=$profileName comment=$userComment
+        } else={
+            :local userId [:pick $userIds 0]
+            :local existingComment [/ip hotspot user get $userId comment]
+            :if ($existingComment = $userComment) do={
+                /ip hotspot user set $userId password=$password profile=$profileName disabled=no
+            } else={
+                /ip hotspot user set $userId password=$password limit-uptime=$duration profile=$profileName disabled=no comment=$userComment
+            }
+        }
+    } on-error={
+        :set provisioned false
     }
+    :if ($provisioned = false) do={
+        :log error "K NET HotSpot sync: user provisioning failed"
+        /tool fetch url=($apiUrl . "?action=fail&activation_id=" . $activationId . "&reason=user_error") http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes
+        :return
+    }
+    :if ([:len [/ip hotspot user find where name=$username]] = 0) do={
+        :log error "K NET HotSpot sync: provisioned user was not found"
+        /tool fetch url=($apiUrl . "?action=fail&activation_id=" . $activationId . "&reason=user_error") http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes
+        :return
+    }
+
+    :local ready [/tool fetch url=($apiUrl . "?action=ready&activation_id=" . $activationId) http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes]
+    :if ((($ready->"status") != "finished") || (($ready->"data") != "OK")) do={
+        :log warning "K NET HotSpot sync: user created; ready acknowledgement failed"
+        :return
+    }
+
+    :local activeIds [/ip hotspot active find where user=$username]
+    :if ([:len $activeIds] = 0) do={
+        :log info "K NET HotSpot sync: waiting for customer login"
+        :return
+    }
+    :foreach activeId in=$activeIds do={
+        :local activeMac [:tolower [/ip hotspot active get $activeId mac-address]]
+        :local activeIp [/ip hotspot active get $activeId address]
+        :if (($clientMac = "none") || ($activeMac = $clientMac)) do={
+            :local acknowledgement [/tool fetch url=($apiUrl . "?action=complete&activation_id=" . $activationId . "&mac=" . $activeMac . "&ip=" . $activeIp) http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes]
+            :if ((($acknowledgement->"status") != "finished") || (($acknowledgement->"data") != "OK")) do={
+                :log warning "K NET HotSpot sync: active session acknowledgement failed; it will retry"
+            } else={
+                :log info "K NET HotSpot sync: MikroTik active session verified"
+            }
+            :return
+        }
+    }
+    :log warning "K NET HotSpot sync: active session MAC does not match the purchased device"
 }
 
 /system scheduler add name="knet-paid-hotspot-sync" interval=30s on-event="/system script run knet-paid-hotspot-sync" policy=read,write,policy,test,sensitive

@@ -44,35 +44,47 @@ The migrations create the billing schema, Wi-Fi plans, row-level security rules,
 
 The admin console's **Customers** menu creates managed customer accounts. Customers sign in with usernames and passwords on the customer page. Usernames map to an internal, non-deliverable Auth email, so customers do not need an email address.
 
-## Daraja Sandbox and MikroTik HotSpot access
+## Daraja Payments and MikroTik HotSpot access
 
-The paid HotSpot flow is designed for sandbox testing:
+The payment confirmation and router activation are separate states. A successful Daraja callback creates a `payment_confirmed` access row. The router provisions the HotSpot user, reports `provisioning`, and the backend changes it to `activated` only after the router reports that the exact account appears in `/ip hotspot active` with its observed MAC address. A created HotSpot user alone is not a connected customer.
 
-1. In **Supabase → Edge Functions → Secrets**, set `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`, `MPESA_PASSKEY`, and `MPESA_ENVIRONMENT=sandbox`. Keep these as Supabase secrets; never put them in Vercel `VITE_` variables. The STK callback uses the Supabase function URL.
-2. In PowerShell at the repository root, apply the access migration and deploy both payment and router functions:
+1. Keep the existing Daraja production credentials and callback URL unchanged. For the approved Buy Goods setup, retain `MPESA_SHORTCODE` as the Safaricom-approved Store/Head Office shortcode, set `MPESA_PARTY_B` to the customer-facing Till `3579576`, and set `MPESA_SHORTCODE_TYPE=till`. The function uses the shortcode for `BusinessShortCode` and the STK password, and sends the Till as `PartyB` with `CustomerBuyGoodsOnline`. Do not put credentials in Vercel `VITE_` variables.
+2. Verify that the Supabase CLI is linked to the existing project before applying the new lifecycle migration. Apply the migration before deploying either function because the functions use its columns and claim RPC:
 
    ```powershell
+   npx supabase@latest migration list
    npx supabase@latest db push
    npx supabase@latest functions deploy mpesa-stk-push --no-verify-jwt
    npx supabase@latest functions deploy hotspot-router-sync --no-verify-jwt
    ```
 
-   Confirm the CLI is linked to project `ntzjqrqsliywvyzmqzpd` before accepting the database migration prompt.
-3. Create a long random router token locally in PowerShell and set it only as a Supabase function secret:
+   Do not change the existing production Daraja secrets, callback URL, shortcode mapping, or receipt references during deployment.
+3. Keep the existing `HOTSPOT_ROUTER_TOKEN` private and identical in Supabase and the router's private sync script. If it has not yet been configured, create a long random value locally and set it only as a Supabase function secret:
 
    ```powershell
    $routerToken = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
    npx supabase@latest secrets set "HOTSPOT_ROUTER_TOKEN=$routerToken"
    ```
 
-   Keep the value private. Edit a **private copy** of `supabase/mikrotik/paid-hotspot-sync-template.rsc`, replacing both placeholders: `REPLACE_WITH_HOTSPOT_ROUTER_TOKEN` with `$routerToken`, and `REPLACE_WITH_SUPABASE_PUBLISHABLE_KEY` with the project's publishable key from **Supabase → Project Settings → API Keys**. A publishable/legacy anon key is not a service-role secret; do not use any `service_role` or `sb_secret_` key in RouterOS.
-4. Before importing the script, synchronize the MikroTik clock. On this RouterOS v6 router, use **System → SNTP Client**: enable the client and set Primary NTP Server to `162.159.200.1` and Secondary NTP Server to `162.159.200.123`; set **System → Clock → Time Zone Name** to `Africa/Nairobi`. Confirm the clock shows the current date and time. The template keeps HTTPS certificate verification enabled, so also make sure RouterOS trusts the Supabase certificate chain. Do not turn verification off to work around a clock or certificate error.
-5. In WinBox, import the private `.rsc` copy using **Files → Upload**, then **New Terminal** and run `/import file-name=paid-hotspot-sync-template.rsc`. Check **System → Scheduler** for `knet-paid-hotspot-sync` and **Log** for `K NET HotSpot sync` messages. Keep the router behind its normal WAN connection; do not expose WinBox/API ports to the internet.
+   Edit a private copy of `supabase/mikrotik/paid-hotspot-sync-template.rsc`, replacing both placeholders. Use the existing router token. The other placeholder must be the project's publishable/legacy anon key; never use a `service_role` or `sb_secret_` key. Do not commit or share the edited script.
+4. Before importing the revised script, synchronize the MikroTik clock. On this RouterOS v6 router, use **System → SNTP Client**: enable it and set Primary NTP Server to `162.159.200.1` and Secondary NTP Server to `162.159.200.123`; set **System → Clock → Time Zone Name** to `Africa/Nairobi`. Confirm RouterOS trusts the Supabase HTTPS certificate chain; do not disable certificate verification to work around a clock or certificate error.
+5. In WinBox, Back up the existing script and scheduler, remove only the old `knet-paid-hotspot-sync` script/scheduler objects, then import the private `.rsc` copy using **Files → Upload** and **New Terminal**: `/import file-name=paid-hotspot-sync-template.rsc`. Check **System → Scheduler** and the **Log** for `K NET HotSpot sync` messages. The revised sync creates or updates the user/profile, calls `ready`, and only calls `complete` when it sees the account in `/ip hotspot active`; it includes the active MAC/IP in the acknowledgement. It also heartbeats active payment-created sessions, so the app stops claiming a connection when the router has not recently confirmed it. Repeated polling does not reset a provisioned user's uptime limit. Keep the router behind its normal WAN connection; do not expose WinBox/API ports to the internet.
 6. Configure the captive portal to open the package page before payment:
-   - The current Production domain is `ki-net-t99j-ji1wut0ad-water12.vercel.app`; it is already set in `supabase/mikrotik/hotspot-portal/login.html`.
-   - In WinBox, back up the current HotSpot HTML directory, then upload this `login.html` into the directory selected by **IP → Hotspot → Server Profiles → HTML Directory**. Keep the existing `md5.js` and other default files.
+   - The current Production domain is `ki-net-t99j.vercel.app`; the HotSpot portal redirects there from `supabase/mikrotik/hotspot-portal/login.html`. Use the production domain rather than a deployment-specific URL so HotSpot guests aren't sent to a protected deployment.
+   - In WinBox, back up the current HotSpot HTML directory, then upload this `login.html` into the directory selected by **IP → Hotspot → Server Profiles → HTML Directory**. It passes the router-captured MAC/IP along with the CHAP handoff. Keep the existing `md5.js` and other default files.
    - In **IP → Hotspot → Walled Garden**, allow the exact Vercel domain and `ntzjqrqsliywvyzmqzpd.supabase.co` so unpaid devices can load the package page and start/check a payment.
-   - Confirm the HotSpot server profile has `http-chap` enabled. The customer page uses the router's CHAP challenge for the automatic sign-in; it does not send the generated password in the URL.
-7. Set `VITE_HOTSPOT_LOGIN_ORIGIN=http://login.knet.test` in the Vercel Production environment and redeploy. Connect a test device to the open Wi-Fi and visit an HTTP site such as `http://neverssl.com` if its captive-portal notification does not open automatically. The router's `login.html` sends the device to the package page with its login endpoint and CHAP challenge. After the M-Pesa sandbox callback confirms payment, the router polls every 30 seconds, creates the HotSpot user with the package limits, and acknowledges activation. The customer page then submits the CHAP login to the router; after the router accepts it, the browser lands on `/connected` and internet access is enabled. Test only with Daraja sandbox credentials and sandbox-authorized numbers until a responsible business account holder approves a separate live-payment setup.
+   - Confirm the HotSpot server profile has `http-chap` enabled. The customer page uses the router's CHAP challenge; it never places the generated password in a URL.
+7. Set `VITE_HOTSPOT_LOGIN_ORIGIN` in the Vercel Production environment to the router's HotSpot login origin and redeploy. The app auto-submits CHAP only over HTTPS. For automatic login without an insecure-form warning, use an HTTPS hostname with a browser-trusted certificate. While using `http://login.knet.test`, the app explains the unencrypted handoff and requires the customer to continue; browser warnings may still appear. The router initiates outbound HTTPS polling, so no inbound port forwarding is needed. The router token is checked independently of the public Supabase key.
 
-The router initiates outbound HTTPS polling, so no inbound port forwarding is needed. The router token is checked by the Edge Function independently of the public Supabase API key. Restart Vite after editing `.env` so the app reads the updated settings.
+### End-to-end verification
+
+Use an authorized sandbox setup or a controlled low-value production test with the business owner's approval. Keep the payment reference and check each stage:
+
+1. The transaction is `completed` only after the verified M-Pesa callback/reconciliation. Its `hotspot_access` row should move through `payment_confirmed` and `provisioning`.
+2. RouterOS logs show the account/profile provisioning and `ready` acknowledgement. The customer's device completes the CHAP sign-in.
+3. Confirm the exact purchased username and device MAC appear in **IP → Hotspot → Active**. Only then should the database row become `activated`, and `/connected?receipt=<reference>` display “You’re connected.” The router refreshes active-session verification every 30 seconds; stale checks are not displayed as a live connection.
+4. For a temporarily offline router, duplicate callback, missing portal MAC, cancelled payment, disconnect/reconnect, expired package, or repeat purchase, verify payment is not charged again and no state is reported as connected without a recent active router session. Provisioning failures remain retryable and the confirmed payment stays recorded.
+
+RouterOS `limit-uptime` limits accumulated connected time, not wall-clock time since purchase. If the business sells packages that expire after a fixed calendar interval even while disconnected, that policy needs a separate expiry scheduler and should be defined before enabling those packages. No live MikroTik session or browsing test can be confirmed from this repository alone.
+
+Restart Vite after editing `.env` so the app reads the updated settings.
