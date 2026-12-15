@@ -1,6 +1,4 @@
 import type {
-  MpesaTransaction,
-  VoucherCodeRecord,
   WifiTierPlan,
 } from '../types/aura';
 
@@ -18,76 +16,4 @@ export const WIFI_TIER_PLANS: WifiTierPlan[] = [
   { id: 'weekly', name: '7 Days', priceKsh: 150, durationLabel: '7 days', durationHours: 168, downlinkMbps: 120, uplinkMbps: 60, deviceLimit: 4 },
   { id: '14-day', name: '14 Days', priceKsh: 280, durationLabel: '14 days', durationHours: 336, downlinkMbps: 135, uplinkMbps: 68, deviceLimit: 5 },
   { id: 'monthly', name: '30 Days', priceKsh: 500, durationLabel: '30 days', durationHours: 720, downlinkMbps: 150, uplinkMbps: 75, deviceLimit: 5 },
-];
-
-export const INITIAL_MPESA_TRANSACTIONS: MpesaTransaction[] = [
-  {
-    id: 'tx-1001',
-    receiptCode: 'SGK94X82QM',
-    phoneNumber: '+254 722 841 902',
-    subscriberName: 'Kamau Njuguna',
-    planName: 'Weekly unlimited',
-    amountKsh: 150,
-    timestamp: '2026-11-03 08:04',
-    status: 'completed',
-  },
-  {
-    id: 'tx-1002',
-    receiptCode: 'SGK94X79LP',
-    phoneNumber: '+254 714 309 441',
-    subscriberName: 'Wanjiku Mutua',
-    planName: 'Daily unlimited',
-    amountKsh: 40,
-    timestamp: '2026-11-03 07:46',
-    status: 'completed',
-  },
-  {
-    id: 'tx-1003',
-    receiptCode: 'SGK94X71BW',
-    phoneNumber: '+254 798 112 650',
-    subscriberName: 'Tariq Al-Mansoor',
-    planName: 'Daily unlimited',
-    amountKsh: 40,
-    timestamp: '2026-11-03 07:30',
-    status: 'processing',
-  },
-];
-
-export const INITIAL_VOUCHER_CODES: VoucherCodeRecord[] = [
-  {
-    code: 'WIFI-884K-VIP9',
-    planId: 'weekly',
-    planName: 'Weekly unlimited',
-    valueKsh: 150,
-    durationLabel: '7 days',
-    maxDevices: 6,
-    usedDevices: 1,
-    createdAt: '2026-11-03 07:00',
-    expiresAt: '2026-11-10 07:00',
-    status: 'available',
-  },
-  {
-    code: 'WIFI-204M-DAY1',
-    planId: 'daily',
-    planName: 'Daily unlimited',
-    valueKsh: 40,
-    durationLabel: '24 hours',
-    maxDevices: 3,
-    usedDevices: 0,
-    createdAt: '2026-11-03 07:00',
-    expiresAt: '2026-11-04 07:00',
-    status: 'available',
-  },
-  {
-    code: 'WIFI-990X-END7',
-    planId: 'weekly',
-    planName: 'Weekly unlimited',
-    valueKsh: 150,
-    durationLabel: '7 days',
-    maxDevices: 1,
-    usedDevices: 1,
-    createdAt: '2026-10-25 09:00',
-    expiresAt: '2026-11-01 09:00',
-    status: 'redeemed',
-  },
 ];

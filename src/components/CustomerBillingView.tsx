@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, Gift, Wifi } from 'lucide-react';
-import md5 from 'blueimp-md5';
 import { KshCurrency } from './KshCurrency';
+import { createRouterOsChapResponse, getRouterOsChapBytes } from '../lib/mikrotikChap';
 import type {
   CustomerReceipt,
   WifiTierPlan,
@@ -32,8 +32,8 @@ function getHotspotLoginUrl() {
 function getHotspotLoginHandoff() {
   const params = new URLSearchParams(window.location.search);
   const loginUrl = getHotspotLoginUrl();
-  const chapId = params.get('chap-id');
-  const chapChallenge = params.get('chap-challenge');
+  const chapId = getRouterOsChapBytes('chap-id');
+  const chapChallenge = getRouterOsChapBytes('chap-challenge');
   if (!params.get('link-login-only') || !chapId || !chapChallenge) return null;
   return { loginUrl, chapId, chapChallenge };
 }
@@ -76,7 +76,7 @@ function isHotspotSessionFresh(access: MpesaPaymentStatus['hotspotAccess']) {
 }
 
 function submitHotspotChapForm(
-  handoff: { loginUrl: URL; chapId: string; chapChallenge: string },
+  handoff: { loginUrl: URL; chapId: Uint8Array; chapChallenge: Uint8Array },
   username: string,
   password: string,
   destination: string,
@@ -87,7 +87,7 @@ function submitHotspotChapForm(
   form.style.display = 'none';
   const fields: Record<string, string> = {
     username,
-    password: md5(`${handoff.chapId}${password}${handoff.chapChallenge}`),
+    password: createRouterOsChapResponse(password, handoff.chapId, handoff.chapChallenge),
     dst: destination,
   };
   Object.entries(fields).forEach(([name, value]) => {
@@ -443,7 +443,7 @@ export function CustomerBillingView({
       || !hotspotAccess.password
     ) return;
     const handoff = getHotspotLoginHandoff();
-    if (!handoff || handoff.loginUrl.protocol !== 'https:') return;
+    if (!handoff) return;
     const attemptKey = `${paymentReference}:${hotspotAccess.username}`;
     if (routerLoginSubmitted.current === attemptKey) return;
     routerLoginSubmitted.current = attemptKey;
@@ -557,7 +557,7 @@ export function CustomerBillingView({
               />
               {message && <p className="hotspot-error" role="alert">{message}</p>}
               <button type="submit" className="mpesa-confirm-button">Send M-Pesa request</button>
-              <small>Approve the request on your phone. Never share your M-Pesa PIN.</small>
+              <small>Keep this page open on the device you want to connect. Approve the request on your phone. Never share your M-Pesa PIN.</small>
             </form>
           ) : (
             <section className="checkout-card mpesa-checkout-prompt" role="dialog" aria-modal="true" aria-labelledby="mpesa-prompt-title">
@@ -600,13 +600,13 @@ export function CustomerBillingView({
                     hotspotLoginHandoff.loginUrl.protocol === 'https:' ? (
                       <>
                         <p role="status">Secure Wi-Fi sign-in is starting. The page will confirm the connection after MikroTik authorizes it.</p>
-                        <button type="button" className="mpesa-confirm-button hotspot-connect-button" onClick={submitHotspotChapLogin}>Retry Wi-Fi sign-in</button>
+                        <button type="button" className="mpesa-confirm-button hotspot-connect-button" onClick={submitHotspotChapLogin}>Sign in to Wi-Fi</button>
                       </>
                     ) : (
                       <>
-                        <p role="status">Your HotSpot account is ready. The router has not confirmed an active session yet.</p>
-                        <p className="hotspot-http-warning" role="note">The router sign-in uses an unencrypted HTTP connection. Continue only on trusted K NET Wi-Fi. Your M-Pesa PIN is not sent; your browser may show an additional security warning.</p>
-                        <button type="button" className="mpesa-confirm-button hotspot-connect-button" onClick={submitHotspotChapLogin}>Continue to Wi-Fi login</button>
+                        <p role="status">Payment is confirmed. Wi-Fi sign-in is starting; this page will confirm the connection after MikroTik authorizes it.</p>
+                        <p className="hotspot-http-warning" role="note">This router uses unencrypted HTTP for sign-in. Your M-Pesa PIN is not sent. Your browser may show a security warning.</p>
+                        <button type="button" className="mpesa-confirm-button hotspot-connect-button" onClick={submitHotspotChapLogin}>Sign in to Wi-Fi</button>
                       </>
                     )
                   ) : (
@@ -647,7 +647,7 @@ export function CustomerBillingView({
         <section className="hotspot-intro">
           <h1>WELCOME TO <span>K NET</span></h1>
           <p>Reliable internet. Connect your way.</p>
-          <p>Choose a package and preview your secure checkout.</p>
+          <p>Choose a Wi-Fi package and pay with M-Pesa. We will guide you through connecting after payment is confirmed.</p>
           <p className="hotspot-safety">Never enter your M-Pesa PIN on this page.</p>
           <div className="customer-care">Customer Care <a href="tel:0720462048">0720462048</a></div>
         </section>

@@ -3,7 +3,7 @@ import { AdminBillingView } from './components/AdminBillingView';
 import { AdminAccessView, type StaffRole } from './components/AdminAccessView';
 import { AdminPasswordChangeView } from './components/AdminPasswordChangeView';
 import { CustomerBillingView } from './components/CustomerBillingView';
-import { INITIAL_MPESA_TRANSACTIONS, INITIAL_VOUCHER_CODES, WIFI_TIER_PLANS } from './data/billingData';
+import { WIFI_TIER_PLANS } from './data/billingData';
 import {
   createManagedCustomerAccount as createManagedAccountInSupabase,
   archivePlan as archivePlanInSupabase,
@@ -74,10 +74,10 @@ function planForTransaction(transaction: MpesaTransaction) {
 export default function App() {
   const [route, setRoute] = useState<AppRoute>(() => routeFromPath(window.location.pathname));
   const [transactions, setTransactions] = useState(() =>
-    supabaseConfigured ? [] : readStoredRecords('k-net.transactions', INITIAL_MPESA_TRANSACTIONS),
+    supabaseConfigured ? [] : readStoredRecords<MpesaTransaction[]>('k-net.transactions', []),
   );
   const [vouchers, setVouchers] = useState(() =>
-    supabaseConfigured ? [] : readStoredRecords('k-net.vouchers', INITIAL_VOUCHER_CODES),
+    supabaseConfigured ? [] : readStoredRecords<VoucherCodeRecord[]>('k-net.vouchers', []),
   );
   const [plans, setPlans] = useState(() => supabaseAdminWritesEnabled
     ? WIFI_TIER_PLANS

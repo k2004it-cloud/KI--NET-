@@ -7,3 +7,6 @@ coverage/
 .env*
 !.env.example
 supabase/.temp/
+.vercel
+paid-hotspot-sync-private.rsc
+supabase/mikrotik/private/
