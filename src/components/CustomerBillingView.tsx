@@ -586,7 +586,9 @@ export function CustomerBillingView({
                 Check again
               </button>
             ) : null}
-            <a className="mpesa-confirm-button connected-return" href={getPortalDestination()}>Continue browsing</a>
+            {connectionVerification === 'activated' && (
+              <a className="mpesa-confirm-button connected-return" href={getPortalDestination()}>Continue browsing</a>
+            )}
           </section>
         </main>
       </div>
