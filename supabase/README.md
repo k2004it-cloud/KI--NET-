@@ -88,3 +88,13 @@ Use an authorized sandbox setup or a controlled low-value production test with t
 RouterOS `limit-uptime` limits accumulated connected time, not wall-clock time since purchase. If the business sells packages that expire after a fixed calendar interval even while disconnected, that policy needs a separate expiry scheduler and should be defined before enabling those packages. No live MikroTik session or browsing test can be confirmed from this repository alone.
 
 Restart Vite after editing `.env` so the app reads the updated settings.
+
+## Admin dashboard and customer updates
+
+Apply all migrations before using the live dashboard additions:
+
+```powershell
+npx supabase@latest db push
+```
+
+The admin overview summarizes revenue from the recent transaction records loaded by the app, provides payment/package/customer lists, and reads verified active HotSpot session and provisioning counts through `get_admin_router_summary()`. The **Announcements** section publishes service notices to the customer portal. Announcements and package changes are sent through Supabase Realtime so open customer pages can update without a reload. Announcement reads are public only for published rows; create, edit, hide, and delete actions require staff access.

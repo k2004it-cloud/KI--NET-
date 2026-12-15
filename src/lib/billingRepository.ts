@@ -1,4 +1,4 @@
-import type { CustomerReceipt, ManagedCustomerAccount, MpesaTransaction, VoucherCodeRecord, WifiTierPlan } from '../types/aura';
+import type { CustomerAnnouncement, CustomerReceipt, ManagedCustomerAccount, MpesaTransaction, VoucherCodeRecord, WifiTierPlan } from '../types/aura';
 import { supabase } from './supabase';
 
 interface PlanRow {
@@ -34,6 +34,21 @@ interface VoucherRow {
   status: VoucherCodeRecord['status'];
   created_at: string;
   expires_at: string;
+}
+
+interface AnnouncementRow {
+  id: string;
+  title: string;
+  body: string;
+  is_published: boolean;
+  created_at: string;
+}
+
+export interface AdminRouterSummary {
+  activeSessions: number;
+  pendingAccess: number;
+  retryRequired: number;
+  latestSessionCheck: string | null;
 }
 
 function localTimestamp(value: string) {
@@ -98,6 +113,69 @@ export async function loadPlans() {
     .order('price_ksh');
   if (error) throw error;
   return (data as PlanRow[]).map(mapPlan);
+}
+
+function mapAnnouncement(row: AnnouncementRow): CustomerAnnouncement {
+  return {
+    id: row.id,
+    title: row.title,
+    body: row.body,
+    isPublished: row.is_published,
+    createdAt: localTimestamp(row.created_at),
+  };
+}
+
+export async function loadAnnouncements(includeUnpublished = false): Promise<CustomerAnnouncement[]> {
+  if (!supabase) return [];
+  let request = supabase.from('customer_announcements')
+    .select('id,title,body,is_published,created_at')
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (!includeUnpublished) request = request.eq('is_published', true);
+  const { data, error } = await request;
+  if (error) throw error;
+  return (data as AnnouncementRow[]).map(mapAnnouncement);
+}
+
+export async function loadAdminRouterSummary(): Promise<AdminRouterSummary> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { data, error } = await supabase.rpc('get_admin_router_summary');
+  if (error) throw error;
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    activeSessions: Number(row?.active_sessions ?? 0),
+    pendingAccess: Number(row?.pending_access ?? 0),
+    retryRequired: Number(row?.retry_required ?? 0),
+    latestSessionCheck: typeof row?.latest_session_check === 'string' ? row.latest_session_check : null,
+  };
+}
+
+export async function createAnnouncement(title: string, body: string): Promise<CustomerAnnouncement> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { data: userResult, error: userError } = await supabase.auth.getUser();
+  if (userError || !userResult.user) throw userError ?? new Error('Sign in to publish an announcement.');
+  const { data, error } = await supabase.from('customer_announcements').insert({
+    title: title.trim(),
+    body: body.trim(),
+    is_published: true,
+    created_by: userResult.user.id,
+  }).select('id,title,body,is_published,created_at').single();
+  if (error) throw error;
+  return mapAnnouncement(data as AnnouncementRow);
+}
+
+export async function setAnnouncementPublished(id: string, isPublished: boolean) {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { error } = await supabase.from('customer_announcements')
+    .update({ is_published: isPublished })
+    .eq('id', id);
+  if (error) throw error;
+}
+
+export async function deleteAnnouncement(id: string) {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { error } = await supabase.from('customer_announcements').delete().eq('id', id);
+  if (error) throw error;
 }
 
 export async function savePlan(plan: WifiTierPlan) {

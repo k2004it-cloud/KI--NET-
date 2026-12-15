@@ -48,3 +48,11 @@ export interface ManagedCustomerAccount {
   username: string;
   createdAt: string;
 }
+
+export interface CustomerAnnouncement {
+  id: string;
+  title: string;
+  body: string;
+  isPublished: boolean;
+  createdAt: string;
+}

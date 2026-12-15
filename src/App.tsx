@@ -7,12 +7,17 @@ import { WIFI_TIER_PLANS } from './data/billingData';
 import {
   createManagedCustomerAccount as createManagedAccountInSupabase,
   archivePlan as archivePlanInSupabase,
+  createAnnouncement as createAnnouncementInSupabase,
+  deleteAnnouncement as deleteAnnouncementInSupabase,
   loadAdminBillingData,
+  loadAdminRouterSummary,
+  loadAnnouncements,
   loadManagedCustomerAccounts,
   loadPlans,
   redeemVoucher as redeemVoucherFromSupabase,
   savePlan as savePlanToSupabase,
   saveVoucher,
+  setAnnouncementPublished as setAnnouncementPublishedInSupabase,
 } from './lib/billingRepository';
 import { supabase, supabaseAdminWritesEnabled, supabaseConfigured } from './lib/supabase';
 import { getMpesaPaymentStatus, reconnectMpesaPaymentByPhone, startMpesaPayment } from './lib/mpesaPayments';
@@ -25,7 +30,9 @@ import {
   resetAdminPassword as resetAdminPasswordInSupabase,
   type AdminAccount,
 } from './lib/adminRepository';
+import type { AdminRouterSummary } from './lib/billingRepository';
 import type {
+  CustomerAnnouncement,
   CustomerReceipt,
   ManagedCustomerAccount,
   MpesaTransaction,
@@ -83,6 +90,8 @@ export default function App() {
   const [adminAccounts, setAdminAccounts] = useState<AdminAccount[]>([]);
   const [backendConnected, setBackendConnected] = useState(false);
   const [managedCustomerAccounts, setManagedCustomerAccounts] = useState<ManagedCustomerAccount[]>([]);
+  const [announcements, setAnnouncements] = useState<CustomerAnnouncement[]>([]);
+  const [routerSummary, setRouterSummary] = useState<AdminRouterSummary | null>(null);
   const [customerUsername, setCustomerUsername] = useState<string | null>(null);
   const [customerReceipt, setCustomerReceipt] = useState<CustomerReceipt | null>(null);
 
@@ -146,9 +155,38 @@ export default function App() {
       if (active) setBackendConnected(false);
       console.error('Could not load plans from Supabase.', error);
     });
+    void loadAnnouncements().then((items) => {
+      if (active) setAnnouncements(items);
+    }).catch((error) => {
+      console.error('Could not load customer announcements.', error);
+    });
     return () => {
       active = false;
       authState.subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    const client = supabase;
+    if (!client) return;
+    let active = true;
+    const refreshAnnouncements = () => loadAnnouncements().then((items) => {
+      if (active) setAnnouncements(items);
+    }).catch((error) => {
+      console.error('Could not refresh customer announcements.', error);
+    });
+    const refreshCustomerPlans = () => loadPlans().then((remotePlans) => {
+      if (active && remotePlans.length) setPlans(remotePlans);
+    }).catch((error) => {
+      console.error('Could not refresh customer packages.', error);
+    });
+    const channel = client.channel('customer-announcement-updates')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'customer_announcements' }, () => { void refreshAnnouncements(); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'wifi_plans' }, () => { void refreshCustomerPlans(); })
+      .subscribe();
+    return () => {
+      active = false;
+      void client.removeChannel(channel);
     };
   }, []);
 
@@ -163,6 +201,11 @@ export default function App() {
       setBackendConnected(true);
       const accounts = await loadManagedCustomerAccounts();
       if (active) setManagedCustomerAccounts(accounts);
+      const notices = await loadAnnouncements(true);
+      if (active) setAnnouncements(notices);
+      void refreshRouterSummary().catch((error) => {
+        console.error('Could not load MikroTik session summary.', error);
+      });
     }).catch((error) => {
       console.error('Could not load billing records from Supabase.', error);
     });
@@ -170,6 +213,7 @@ export default function App() {
     const channel = client.channel('billing-admin-updates')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'transactions' }, () => { void refreshBillingData(); })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'voucher_codes' }, () => { void refreshBillingData(); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'customer_announcements' }, () => { void refreshBillingData(); })
       .subscribe();
     return () => {
       active = false;
@@ -283,6 +327,21 @@ export default function App() {
     setPlans((current) => current.filter((plan) => plan.id !== planId));
   };
 
+  const createCustomerAnnouncement = async (title: string, body: string) => {
+    const announcement = await createAnnouncementInSupabase(title, body);
+    setAnnouncements((current) => [announcement, ...current]);
+  };
+
+  const setCustomerAnnouncementPublished = async (id: string, isPublished: boolean) => {
+    await setAnnouncementPublishedInSupabase(id, isPublished);
+    setAnnouncements((current) => current.map((item) => item.id === id ? { ...item, isPublished } : item));
+  };
+
+  const deleteCustomerAnnouncement = async (id: string) => {
+    await deleteAnnouncementInSupabase(id);
+    setAnnouncements((current) => current.filter((item) => item.id !== id));
+  };
+
   const adminSignOut = async () => {
     if (supabase) await supabase.auth.signOut();
     setIsStaff(false);
@@ -293,6 +352,7 @@ export default function App() {
     setTransactions([]);
     setVouchers([]);
     setManagedCustomerAccounts([]);
+    setRouterSummary(null);
     if (window.location.pathname !== '/customer') window.history.pushState({}, '', '/customer');
     setRoute('customer');
   };
@@ -340,6 +400,15 @@ export default function App() {
   const refreshAdminAccounts = useCallback(async () => {
     const accounts = await listAdminAccounts();
     setAdminAccounts(accounts);
+  }, []);
+
+  const refreshRouterSummary = useCallback(async () => {
+    try {
+      const summary = await loadAdminRouterSummary();
+      setRouterSummary(summary);
+    } catch (error) {
+      console.error('Could not load MikroTik session summary.', error);
+    }
   }, []);
 
   const createAdminAccount = async (username: string, password: string) => {
@@ -402,6 +471,8 @@ export default function App() {
               canCreateCustomerAccounts={isAdmin}
               isSuperadmin={adminRole === 'superadmin'}
               adminAccounts={adminAccounts}
+              announcements={announcements}
+              routerSummary={routerSummary}
               onSavePlan={updatePlan}
               onRemovePlan={removePlan}
               onCreateVoucher={createVoucher}
@@ -410,12 +481,17 @@ export default function App() {
               onCreateAdminAccount={createAdminAccount}
               onCreateSuperadminAccount={createSuperadminAccount}
               onResetAdminPassword={resetAdminPassword}
+              onCreateAnnouncement={createCustomerAnnouncement}
+              onSetAnnouncementPublished={setCustomerAnnouncementPublished}
+              onDeleteAnnouncement={deleteCustomerAnnouncement}
+              onRefreshRouterSummary={refreshRouterSummary}
               onSignOut={adminSignOut}
             />
             : <AdminAccessView role="admin" onSignIn={adminLogin} />
       ) : (
         <CustomerBillingView
           plans={plans}
+          announcements={announcements.filter((item) => item.isPublished)}
           receipt={customerReceipt}
           onStartPayment={startMpesaPayment}
           onGetPaymentStatus={getMpesaPaymentStatus}

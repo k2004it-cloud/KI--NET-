@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { CheckCircle2, Gift, Wifi } from 'lucide-react';
+import { CheckCircle2, Gift, Megaphone, Wifi } from 'lucide-react';
 import { KshCurrency } from './KshCurrency';
 import { createRouterOsChapResponse, getRouterOsChapBytes } from '../lib/mikrotikChap';
 import type {
   CustomerReceipt,
+  CustomerAnnouncement,
   WifiTierPlan,
 } from '../types/aura';
 import type { HotspotClientContext, MpesaPaymentStart, MpesaPaymentStatus } from '../lib/mpesaPayments';
@@ -103,6 +104,7 @@ function submitHotspotChapForm(
 
 interface CustomerBillingViewProps {
   plans: WifiTierPlan[];
+  announcements: CustomerAnnouncement[];
   receipt: CustomerReceipt | null;
   onStartPayment: (phone: string, planId: string, context: HotspotClientContext) => Promise<MpesaPaymentStart>;
   onGetPaymentStatus: (receiptCode: string) => Promise<MpesaPaymentStatus>;
@@ -118,6 +120,7 @@ interface CustomerBillingViewProps {
 
 export function CustomerBillingView({
   plans,
+  announcements,
   receipt,
   onStartPayment,
   onGetPaymentStatus,
@@ -755,6 +758,19 @@ export function CustomerBillingView({
           <p className="hotspot-safety">Never enter your M-Pesa PIN on this page.</p>
           <div className="customer-care">Customer Care <a href="tel:0720462048">0720462048</a></div>
         </section>
+
+        {announcements.length > 0 && (
+          <section className="customer-announcements" aria-label="K NET customer announcements">
+            <h2><Megaphone size={16} /> K NET updates</h2>
+            {announcements.slice(0, 3).map((announcement) => (
+              <article key={announcement.id}>
+                <strong>{announcement.title}</strong>
+                <p>{announcement.body}</p>
+                <small>{announcement.createdAt}</small>
+              </article>
+            ))}
+          </section>
+        )}
 
         {customerUsername ? (
           <section className="reconnect-card customer-account-card" aria-live="polite">
