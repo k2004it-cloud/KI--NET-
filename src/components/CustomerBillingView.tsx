@@ -165,6 +165,7 @@ export function CustomerBillingView({
   const [connectionRetryCount, setConnectionRetryCount] = useState(0);
   const phoneInputRef = useRef<HTMLInputElement>(null);
   const routerLoginSubmitted = useRef<string | null>(null);
+  const managedWifiLoginSubmitted = useRef<string | null>(null);
   const paymentStartInFlight = useRef(false);
 
   const isConnectedPage = window.location.pathname.replace(/\/+$/, '') === '/connected';
@@ -474,19 +475,18 @@ export function CustomerBillingView({
       setCustomerLoginMessage(signInError);
       return;
     }
-    try {
-      const wifi = await onGetManagedWifiCredentials();
-      const handoff = getHotspotLoginHandoff();
-      if (!handoff) {
+    const handoff = getHotspotLoginHandoff();
+    if (!handoff) {
+      try {
+        const wifi = await onGetManagedWifiCredentials();
         setHotspotUsername(wifi.username);
         setHotspotPassword(wifi.password);
         setCustomerLoginMessage('Your 10 Mbps access is ready. Join K NET Wi-Fi and sign in using the Wi-Fi details below.');
-        return;
+      } catch (error) {
+        setCustomerLoginMessage(error instanceof Error ? error.message : 'Could not prepare Wi-Fi sign-in.');
       }
+    } else {
       setCustomerLoginMessage('Account verified. Connecting this device to K NET Wi-Fi…');
-      submitHotspotChapForm(handoff, wifi.username, wifi.password, getPortalDestination());
-    } catch (error) {
-      setCustomerLoginMessage(error instanceof Error ? error.message : 'Could not prepare Wi-Fi sign-in.');
     }
   };
 
@@ -520,6 +520,23 @@ export function CustomerBillingView({
       getConnectedDestination(paymentReference),
     );
   };
+
+  useEffect(() => {
+    if (!customerUsername) return;
+    const handoff = getHotspotLoginHandoff();
+    if (!handoff) return;
+    const params = new URLSearchParams(window.location.search);
+    const attemptKey = `${customerUsername}:${params.get('chap-id')}:${params.get('chap-challenge')}`;
+    if (managedWifiLoginSubmitted.current === attemptKey) return;
+    managedWifiLoginSubmitted.current = attemptKey;
+    setCustomerLoginMessage('Account verified. Preparing this device’s Wi-Fi sign-in…');
+    void onGetManagedWifiCredentials().then((wifi) => {
+      setCustomerLoginMessage('Account verified. Connecting this device to K NET Wi-Fi…');
+      submitHotspotChapForm(handoff, wifi.username, wifi.password, getPortalDestination());
+    }).catch((error: unknown) => {
+      setCustomerLoginMessage(error instanceof Error ? error.message : 'Could not prepare Wi-Fi sign-in.');
+    });
+  }, [customerUsername, onGetManagedWifiCredentials]);
 
   useEffect(() => {
     if (
