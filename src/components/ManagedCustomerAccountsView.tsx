@@ -5,14 +5,16 @@ interface ManagedCustomerAccountsViewProps {
   accounts: ManagedCustomerAccount[];
   canCreate: boolean;
   onCreateAccount: (username: string, password: string) => Promise<void>;
+  onRevokeWifi: (userId: string) => Promise<void>;
 }
 
-export function ManagedCustomerAccountsView({ accounts, canCreate, onCreateAccount }: ManagedCustomerAccountsViewProps) {
+export function ManagedCustomerAccountsView({ accounts, canCreate, onCreateAccount, onRevokeWifi }: ManagedCustomerAccountsViewProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [revoked, setRevoked] = useState<string[]>([]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -38,7 +40,7 @@ export function ManagedCustomerAccountsView({ accounts, canCreate, onCreateAccou
         <div>
           <span className="managed-customer-eyebrow">CUSTOMER ACCESS</span>
           <h2>Create a managed customer</h2>
-          <p>Set a username and temporary password. This account has customer permissions only.</p>
+          <p>Managed customers receive 10 Mbps Wi-Fi access with no expiry. An administrator can revoke access below.</p>
         </div>
         <label htmlFor="managed-customer-username">Username</label>
         <input
@@ -80,7 +82,17 @@ export function ManagedCustomerAccountsView({ accounts, canCreate, onCreateAccou
           <div className="managed-customer-rows">
             {accounts.map((account) => (
               <div className="managed-customer-row" key={account.userId}>
-                <strong>{account.username}</strong><span>Customer</span><small>Created {account.createdAt}</small>
+                <strong>{account.username}</strong><span>{revoked.includes(account.userId) ? 'Access revocation queued' : '10 Mbps · no expiry'}</span><small>Created {account.createdAt}</small>
+                {canCreate && <button type="button" disabled={revoked.includes(account.userId)} onClick={async () => {
+                  setMessage('');
+                  try {
+                    await onRevokeWifi(account.userId);
+                    setRevoked((current) => [...current, account.userId]);
+                  } catch (reason) {
+                    setMessage(reason instanceof Error ? reason.message : 'Could not revoke Wi-Fi access.');
+                    setError(true);
+                  }
+                }}>Revoke Wi-Fi</button>}
               </div>
             ))}
           </div>

@@ -268,6 +268,13 @@ export async function createManagedCustomerAccount(username: string, password: s
   };
 }
 
+export async function revokeManagedCustomerWifi(userId: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { data, error } = await supabase.functions.invoke('revoke-managed-hotspot', { body: { userId } });
+  if (error) throw error;
+  if (data?.error) throw new Error(data.error);
+}
+
 export async function redeemVoucher(code: string): Promise<CustomerReceipt> {
   if (!supabase) throw new Error('Supabase is not configured.');
   const { data, error } = await supabase.functions.invoke('redeem-voucher', { body: { code } });

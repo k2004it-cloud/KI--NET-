@@ -54,6 +54,7 @@ interface AdminBillingViewProps {
   onRemovePlan: (planId: string) => Promise<void>;
   onCreateVoucher: (voucher: VoucherCodeRecord) => Promise<void>;
   onCreateCustomerAccount: (username: string, password: string) => Promise<void>;
+  onRevokeManagedWifi: (userId: string) => Promise<void>;
   onLoadAdminAccounts: () => Promise<void>;
   onCreateAdminAccount: (username: string, password: string) => Promise<void>;
   onCreateSuperadminAccount: (username: string, password: string) => Promise<void>;
@@ -162,6 +163,7 @@ export function AdminBillingView({
   onRemovePlan,
   onCreateVoucher,
   onCreateCustomerAccount,
+  onRevokeManagedWifi,
   onLoadAdminAccounts,
   onCreateAdminAccount,
   onCreateSuperadminAccount,
@@ -640,6 +642,7 @@ export function AdminBillingView({
             accounts={managedCustomerAccounts}
             canCreate={canCreateCustomerAccounts}
             onCreateAccount={onCreateCustomerAccount}
+            onRevokeWifi={onRevokeManagedWifi}
           />}
 
           {showCustomerList && <section className="dashboard-panel customer-list-panel">

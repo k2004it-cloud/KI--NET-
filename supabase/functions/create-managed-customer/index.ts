@@ -76,8 +76,26 @@ Deno.serve(async (request: Request) => {
     return json({ error: 'Could not finish setting up the customer account.' }, 500);
   }
 
+  const { error: accessError } = await service.from('managed_hotspot_access').insert({
+    user_id: created.user.id,
+    username: `mc${created.user.id.replaceAll('-', '')}`,
+    password: randomPassword(),
+    rate_limit: '10M/10M',
+    device_limit: 1,
+  });
+  if (accessError) {
+    await service.auth.admin.deleteUser(created.user.id);
+    console.error('Could not queue managed HotSpot access.', accessError.message);
+    return json({ error: 'Could not set up this customer’s Wi-Fi access.' }, 500);
+  }
+
   return json(account, 201);
 });
+
+function randomPassword() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 
 function json(body: Record<string, unknown>, status: number) {
   return new Response(JSON.stringify(body), {

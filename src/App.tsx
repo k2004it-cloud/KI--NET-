@@ -15,6 +15,7 @@ import {
   loadManagedCustomerAccounts,
   loadPlans,
   redeemVoucher as redeemVoucherFromSupabase,
+  revokeManagedCustomerWifi,
   savePlan as savePlanToSupabase,
   saveVoucher,
   setAnnouncementPublished as setAnnouncementPublishedInSupabase,
@@ -449,6 +450,18 @@ export default function App() {
     return null;
   };
 
+  const getManagedWifiCredentials = async () => {
+    if (!supabase) throw new Error('Managed Wi-Fi access is not configured.');
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const { data, error } = await supabase.functions.invoke('managed-hotspot-login', { body: {} });
+      if (error) throw new Error('Could not prepare Wi-Fi sign-in. Contact K NET support.');
+      if (data?.username && data?.password) return { username: data.username as string, password: data.password as string };
+      if (!data?.pending) throw new Error(data?.error ?? 'Managed Wi-Fi access is not available.');
+      await new Promise((resolve) => window.setTimeout(resolve, 2000));
+    }
+    throw new Error('Your 10 Mbps Wi-Fi access is still being prepared. Keep this page open and sign in again shortly.');
+  };
+
   const customerSignOut = async () => {
     if (supabase) await supabase.auth.signOut();
     setCustomerUsername(null);
@@ -457,6 +470,10 @@ export default function App() {
   const createManagedCustomer = async (username: string, password: string) => {
     const account = await createManagedAccountInSupabase(username, password);
     setManagedCustomerAccounts((current) => [account, ...current]);
+  };
+
+  const revokeManagedWifi = async (userId: string) => {
+    await revokeManagedCustomerWifi(userId);
   };
 
   return (
@@ -482,6 +499,7 @@ export default function App() {
               onRemovePlan={removePlan}
               onCreateVoucher={createVoucher}
               onCreateCustomerAccount={createManagedCustomer}
+              onRevokeManagedWifi={revokeManagedWifi}
               onLoadAdminAccounts={refreshAdminAccounts}
               onCreateAdminAccount={createAdminAccount}
               onCreateSuperadminAccount={createSuperadminAccount}
@@ -506,6 +524,7 @@ export default function App() {
           paymentStatusLookupEnabled={supabaseConfigured}
           customerUsername={customerUsername}
           onCustomerSignIn={customerLogin}
+          onGetManagedWifiCredentials={getManagedWifiCredentials}
           onCustomerSignOut={customerSignOut}
           onClearReceipt={() => setCustomerReceipt(null)}
         />

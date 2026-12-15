@@ -27,29 +27,71 @@ Deno.serve(async (request: Request) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
+  if (action === 'claim-revoke') {
+    const { data, error } = await service.from('managed_hotspot_access')
+      .select('id,username').eq('status', 'revocation_pending').order('updated_at').limit(1).maybeSingle();
+    if (error) return reply('SYNC_ERROR', 503);
+    return data ? reply(`${data.id}|${data.username}`) : reply('NONE');
+  }
+
+  if (action === 'revoke-ready') {
+    const activationId = url.searchParams.get('activation_id') ?? '';
+    if (!/^[0-9a-f-]{36}$/i.test(activationId)) return reply('INVALID_ACTIVATION', 400);
+    const { data, error } = await service.from('managed_hotspot_access')
+      .update({ status: 'revoked', updated_at: new Date().toISOString() })
+      .eq('id', activationId).eq('status', 'revocation_pending').select('id').maybeSingle();
+    if (error) return reply('SYNC_ERROR', 503);
+    if (data) return reply('OK');
+    const { data: existing } = await service.from('managed_hotspot_access').select('status').eq('id', activationId).maybeSingle();
+    return existing?.status === 'revoked' ? reply('OK') : reply('NOT_FOUND', 404);
+  }
+
   if (action === 'claim') {
     const { data, error } = await service.rpc('claim_hotspot_access');
     if (error) {
       console.error('Could not claim a HotSpot activation.', error.message);
       return reply('SYNC_ERROR', 503);
     }
-    const activation = Array.isArray(data) ? data[0] : data;
+    let activation = Array.isArray(data) ? data[0] : data;
+    let accessType = 'payment';
+    if (!activation) {
+      const { data: managed, error: managedError } = await service.rpc('claim_managed_hotspot_access');
+      if (managedError) {
+        console.error('Could not claim managed HotSpot access.', managedError.message);
+        return reply('SYNC_ERROR', 503);
+      }
+      activation = Array.isArray(managed) ? managed[0] : managed;
+      accessType = 'managed';
+    }
     if (!activation) return reply('NONE');
 
     return reply([
-      activation.transaction_id,
+      accessType === 'managed' ? activation.id : activation.transaction_id,
       activation.username,
       activation.password,
-      `${activation.duration_hours}h`,
+      accessType === 'managed' ? 'permanent' : `${activation.duration_hours}h`,
       activation.device_limit,
       activation.rate_limit,
       activation.client_mac ?? 'none',
+      accessType,
     ].join('|'));
   }
 
   if (action === 'ready') {
     const activationId = url.searchParams.get('activation_id') ?? '';
+    const accessType = url.searchParams.get('access_type') === 'managed' ? 'managed' : 'payment';
     if (!/^[0-9a-f-]{36}$/i.test(activationId)) return reply('INVALID_ACTIVATION', 400);
+
+    if (accessType === 'managed') {
+      const { data, error } = await service.from('managed_hotspot_access')
+        .update({ router_user_ready_at: new Date().toISOString(), last_error: null, updated_at: new Date().toISOString() })
+        .eq('id', activationId).eq('status', 'provisioning').select('id').maybeSingle();
+      if (error) return reply('SYNC_ERROR', 503);
+      if (data) return reply('OK');
+      const { data: existing } = await service.from('managed_hotspot_access')
+        .select('status,router_user_ready_at').eq('id', activationId).maybeSingle();
+      return existing?.status === 'provisioning' && existing.router_user_ready_at ? reply('OK') : reply('NOT_FOUND', 404);
+    }
 
     const { data, error } = await service.from('hotspot_access')
       .update({ router_user_ready_at: new Date().toISOString(), last_error: null })
@@ -76,9 +118,20 @@ Deno.serve(async (request: Request) => {
 
   if (action === 'fail') {
     const activationId = url.searchParams.get('activation_id') ?? '';
+    const accessType = url.searchParams.get('access_type') === 'managed' ? 'managed' : 'payment';
     const reason = url.searchParams.get('reason') ?? '';
     if (!/^[0-9a-f-]{36}$/i.test(activationId)) return reply('INVALID_ACTIVATION', 400);
     if (!['profile_error', 'user_error', 'routeros_error'].includes(reason)) return reply('INVALID_REASON', 400);
+
+    if (accessType === 'managed') {
+      const { data, error } = await service.from('managed_hotspot_access')
+        .update({ status: 'provisioning_failed', last_error: reason, updated_at: new Date().toISOString() })
+        .eq('id', activationId).eq('status', 'provisioning').select('id').maybeSingle();
+      if (error) return reply('SYNC_ERROR', 503);
+      if (data) return reply('OK');
+      const { data: existing } = await service.from('managed_hotspot_access').select('status').eq('id', activationId).maybeSingle();
+      return existing?.status === 'provisioning_failed' ? reply('OK') : reply('NOT_READY', 409);
+    }
 
     const { data, error } = await service.from('hotspot_access')
       .update({ status: 'provisioning_failed', last_error: reason })
@@ -105,10 +158,25 @@ Deno.serve(async (request: Request) => {
 
   if (action === 'complete') {
     const activationId = url.searchParams.get('activation_id') ?? '';
+    const accessType = url.searchParams.get('access_type') === 'managed' ? 'managed' : 'payment';
     const activeMac = normalizeMac(url.searchParams.get('mac') ?? '');
     const activeIp = normalizeIpv4(url.searchParams.get('ip') ?? '');
     if (!/^[0-9a-f-]{36}$/i.test(activationId)) return reply('INVALID_ACTIVATION', 400);
     if (!activeMac) return reply('INVALID_SESSION', 400);
+
+    if (accessType === 'managed') {
+      const { data: access, error } = await service.from('managed_hotspot_access')
+        .select('status,router_user_ready_at,active_mac').eq('id', activationId).maybeSingle();
+      if (error) return reply('SYNC_ERROR', 503);
+      if (!access || ['revocation_pending', 'revoked'].includes(access.status)) return reply('NOT_FOUND', 404);
+      if (!access.router_user_ready_at) return reply('NOT_READY', 409);
+      if (access.active_mac && access.active_mac !== activeMac) return reply('DEVICE_MISMATCH', 409);
+      const { data, error: updateError } = await service.from('managed_hotspot_access').update({
+        status: 'activated', active_mac: activeMac, active_ip: activeIp,
+        session_active: true, session_checked_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+      }).eq('id', activationId).in('status', ['provisioning', 'activated']).select('id').maybeSingle();
+      return updateError ? reply('SYNC_ERROR', 503) : data ? reply('OK') : reply('NOT_ACTIVATED', 409);
+    }
 
     const { data: access, error: accessError } = await service.from('hotspot_access')
       .select('status,client_mac,router_user_ready_at,active_mac')

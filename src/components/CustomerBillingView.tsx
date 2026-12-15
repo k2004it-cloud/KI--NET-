@@ -114,6 +114,7 @@ interface CustomerBillingViewProps {
   paymentStatusLookupEnabled: boolean;
   customerUsername: string | null;
   onCustomerSignIn: (username: string, password: string) => Promise<string | null>;
+  onGetManagedWifiCredentials: () => Promise<{ username: string; password: string }>;
   onCustomerSignOut: () => Promise<void>;
   onClearReceipt: () => void;
 }
@@ -130,6 +131,7 @@ export function CustomerBillingView({
   paymentStatusLookupEnabled,
   customerUsername,
   onCustomerSignIn,
+  onGetManagedWifiCredentials,
   onCustomerSignOut,
   onClearReceipt,
 }: CustomerBillingViewProps) {
@@ -466,7 +468,26 @@ export function CustomerBillingView({
 
   const submitCustomerLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setCustomerLoginMessage(await onCustomerSignIn(customerLoginName, customerLoginPassword) ?? '');
+    setCustomerLoginMessage('');
+    const signInError = await onCustomerSignIn(customerLoginName, customerLoginPassword);
+    if (signInError) {
+      setCustomerLoginMessage(signInError);
+      return;
+    }
+    try {
+      const wifi = await onGetManagedWifiCredentials();
+      const handoff = getHotspotLoginHandoff();
+      if (!handoff) {
+        setHotspotUsername(wifi.username);
+        setHotspotPassword(wifi.password);
+        setCustomerLoginMessage('Your 10 Mbps access is ready. Join K NET Wi-Fi and sign in using the Wi-Fi details below.');
+        return;
+      }
+      setCustomerLoginMessage('Account verified. Connecting this device to K NET Wi-Fi…');
+      submitHotspotChapForm(handoff, wifi.username, wifi.password, getPortalDestination());
+    } catch (error) {
+      setCustomerLoginMessage(error instanceof Error ? error.message : 'Could not prepare Wi-Fi sign-in.');
+    }
   };
 
   const submitHotspotCredentials = (event: FormEvent<HTMLFormElement>) => {
@@ -775,7 +796,8 @@ export function CustomerBillingView({
         {customerUsername ? (
           <section className="reconnect-card customer-account-card" aria-live="polite">
             <h2>Welcome, {customerUsername}</h2>
-            <p>Your customer account is signed in.</p>
+            <p>Your managed account includes 10 Mbps Wi-Fi access until an administrator revokes it.</p>
+            {customerLoginMessage && <p role="status">{customerLoginMessage}</p>}
             <button type="button" onClick={() => { void onCustomerSignOut(); }}>Sign out</button>
           </section>
         ) : (
