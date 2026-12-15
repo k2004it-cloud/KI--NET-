@@ -2160,6 +2160,48 @@
   backdrop-filter: blur(14px);
 }
 
+.admin-pwa-install-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.admin-pwa-install {
+  display: inline-flex;
+  min-height: 31px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid rgba(213, 173, 85, 0.5);
+  border-radius: 6px;
+  background: rgba(213, 173, 85, 0.12);
+  color: #f3c86d;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.admin-pwa-install:hover {
+  background: rgba(213, 173, 85, 0.2);
+}
+
+.admin-pwa-install-help {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  width: 220px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(213, 173, 85, 0.35);
+  border-radius: 7px;
+  background: #07182a;
+  color: #d3e2ef;
+  font-size: 11px;
+  line-height: 1.5;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.3);
+}
+
 .global-search {
   display: flex;
   width: min(380px, 38vw);
@@ -4918,5 +4960,21 @@
 @media (max-width: 380px) {
   .hotspot-plans {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 700px) {
+  .admin-pwa-install {
+    width: 31px;
+    padding: 0;
+  }
+
+  .admin-pwa-install span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
   }
 }

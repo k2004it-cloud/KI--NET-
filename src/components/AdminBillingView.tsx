@@ -38,6 +38,7 @@ import { formatKsh } from './KshCurrency';
 import { ManagedCustomerAccountsView } from './ManagedCustomerAccountsView';
 import { AdminPackageManagementView } from './AdminPackageManagementView';
 import { AdminAccountManagementPanel } from './AdminAccountManagementPanel';
+import { AdminPwaInstallButton } from './AdminPwaInstallButton';
 
 interface AdminBillingViewProps {
   transactions: MpesaTransaction[];
@@ -462,6 +463,7 @@ export function AdminBillingView({
             <kbd>Ctrl K</kbd>
           </label>
           <div className="topbar-spacer" />
+          <AdminPwaInstallButton />
           <span className="top-system-status"><i /> {backendConnected ? 'Supabase' : 'Local only'}</span>
           <div className="topbar-popover-wrap">
             <button type="button" className="top-icon-button" aria-label="Notifications" onClick={() => setNotificationsOpen((open) => !open)}>
