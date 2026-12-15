@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>K NET Wi-Fi</title>
+</head>
+<body>
+  <p>Sign-in complete. Returning to your page...</p>
+  <script>
+    (function () {
+      var encodedDestination = '$(link-orig-esc)';
+      var destination = '';
+      try {
+        destination = decodeURIComponent(encodedDestination);
+      } catch (error) {
+        destination = '';
+      }
+      if (!destination || destination.indexOf('$(') !== -1) {
+        destination = 'https://ki-net-t99j.vercel.app/customer';
+      }
+      window.location.replace(destination);
+    })();
+  </script>
+</body>
+</html>
