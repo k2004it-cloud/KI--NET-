@@ -1,4 +1,5 @@
 # K NET paid HotSpot sync template for RouterOS 6.
+# Keep MAC addresses in RouterOS format; the HTTPS endpoint normalizes their case.
 # Replace the router token placeholder before importing this file.
 # Keep the edited file private; do not commit it or post screenshots of it.
 
@@ -16,7 +17,7 @@
             :local commentMarker [:find $userComment "K NET payment "]
             :if ($commentMarker = 0) do={
                 :local activationId [:pick $userComment 14 [:len $userComment]]
-                :local activeMac [:tolower [/ip hotspot active get $activeId mac-address]]
+                :local activeMac [/ip hotspot active get $activeId mac-address]
                 :local activeIp [/ip hotspot active get $activeId address]
                 :do {
                     :local heartbeat [/tool fetch url=($apiUrl . "?action=complete&activation_id=" . $activationId . "&mac=" . $activeMac . "&ip=" . $activeIp) http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes]
@@ -126,20 +127,23 @@
         :log info "K NET HotSpot sync: waiting for customer login"
         :return
     }
+    :local sessionVerified false
     :foreach activeId in=$activeIds do={
-        :local activeMac [:tolower [/ip hotspot active get $activeId mac-address]]
-        :local activeIp [/ip hotspot active get $activeId address]
-        :if (($clientMac = "none") || ($activeMac = $clientMac)) do={
+        :if ($sessionVerified = false) do={
+            :local activeMac [/ip hotspot active get $activeId mac-address]
+            :local activeIp [/ip hotspot active get $activeId address]
             :local acknowledgement [/tool fetch url=($apiUrl . "?action=complete&activation_id=" . $activationId . "&mac=" . $activeMac . "&ip=" . $activeIp) http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes]
-            :if ((($acknowledgement->"status") != "finished") || (($acknowledgement->"data") != "OK")) do={
-                :log warning "K NET HotSpot sync: active session acknowledgement failed; it will retry"
-            } else={
+            :if ((($acknowledgement->"status") = "finished") && (($acknowledgement->"data") = "OK")) do={
+                :set sessionVerified true
                 :log info "K NET HotSpot sync: MikroTik active session verified"
+            } else={
+                :log warning "K NET HotSpot sync: active session acknowledgement was rejected"
             }
-            :return
         }
     }
-    :log warning "K NET HotSpot sync: active session MAC does not match the purchased device"
+    :if ($sessionVerified = false) do={
+        :log warning "K NET HotSpot sync: no active session matched this paid account"
+    }
 }
 
 /system scheduler add name="knet-paid-hotspot-sync" interval=30s on-event="/system script run knet-paid-hotspot-sync" policy=read,write,policy,test,sensitive
