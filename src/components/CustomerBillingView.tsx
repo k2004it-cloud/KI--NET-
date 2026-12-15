@@ -224,7 +224,7 @@ export function CustomerBillingView({
       }
     };
     void poll();
-    const timer = window.setInterval(() => { void poll(); }, 3000);
+    const timer = window.setInterval(() => { void poll(); }, 5000);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -439,6 +439,9 @@ export function CustomerBillingView({
       } else if (result.status === 'failed') {
         setPaymentState('failed');
         setMessage('M-Pesa reports this request was not completed. Check your M-Pesa message before starting another payment.');
+      } else if (result.paymentConfirmation === 'unavailable') {
+        setPaymentState('idle');
+        setMessage('We could not verify this request with M-Pesa right now. Keep this reference and do not pay again; try checking again shortly.');
       } else {
         setPaymentState('processing');
         setMessage('M-Pesa has not confirmed this request yet. Approve the prompt on your phone, then check again. Do not pay again while this reference is pending.');

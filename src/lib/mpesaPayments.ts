@@ -22,6 +22,7 @@ export type HotspotActivationStatus =
 export interface MpesaPaymentStatus {
   receiptCode: string;
   status: PaymentStatus;
+  paymentConfirmation?: 'confirmed' | 'pending' | 'failed' | 'unavailable';
   mpesaReceipt: string | null;
   planName: string;
   amountKsh: number;

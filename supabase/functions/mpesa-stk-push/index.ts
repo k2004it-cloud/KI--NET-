@@ -294,8 +294,12 @@ async function handleStatus(service: ReturnType<typeof createClient>, body: Json
     .maybeSingle();
   if (error || !data) return json({ error: 'Payment was not found.' }, 404);
 
-  if (data.status === 'processing' && typeof data.provider_checkout_id === 'string') {
-    await reconcileStkTransaction(service, data);
+  let paymentConfirmation: 'confirmed' | 'pending' | 'failed' | 'unavailable' =
+    data.status === 'completed' ? 'confirmed' : data.status === 'failed' ? 'failed' : 'pending';
+  if (data.status === 'processing') {
+    paymentConfirmation = typeof data.provider_checkout_id === 'string'
+      ? await reconcileStkTransaction(service, data)
+      : 'unavailable';
   }
 
   let refreshed = data;
@@ -315,6 +319,7 @@ async function handleStatus(service: ReturnType<typeof createClient>, body: Json
     failureReason: string | null;
   } | null = null;
   if (refreshed.status === 'completed') {
+    paymentConfirmation = 'confirmed';
     const { data: access, error: accessError } = await service.from('hotspot_access')
       .select('username,password,status,router_user_ready_at,last_error,session_active,session_checked_at')
       .eq('transaction_id', refreshed.id)
@@ -344,6 +349,7 @@ async function handleStatus(service: ReturnType<typeof createClient>, body: Json
   return json({
     receiptCode: refreshed.receipt_code,
     status: refreshed.status,
+    paymentConfirmation,
     mpesaReceipt: refreshed.provider_receipt_number,
     planName: refreshed.plan_name,
     amountKsh: refreshed.amount_ksh,
@@ -354,7 +360,7 @@ async function handleStatus(service: ReturnType<typeof createClient>, body: Json
 async function reconcileStkTransaction(
   service: ReturnType<typeof createClient>,
   transaction: JsonRecord,
-) {
+): Promise<'confirmed' | 'pending' | 'failed' | 'unavailable'> {
   const consumerKey = Deno.env.get('MPESA_CONSUMER_KEY');
   const consumerSecret = Deno.env.get('MPESA_CONSUMER_SECRET');
   const shortcode = Deno.env.get('MPESA_SHORTCODE');
@@ -365,14 +371,20 @@ async function reconcileStkTransaction(
     : environment === 'production'
       ? 'https://api.safaricom.co.ke'
       : null;
-  if (!consumerKey || !consumerSecret || !shortcode || !passkey || !apiHost) return;
+  if (!consumerKey || !consumerSecret || !shortcode || !passkey || !apiHost) {
+    console.error('M-Pesa status reconciliation is missing required configuration.');
+    return 'unavailable';
+  }
 
   try {
     const authResponse = await fetch(`${apiHost}/oauth/v1/generate?grant_type=client_credentials`, {
       headers: { Authorization: `Basic ${btoa(`${consumerKey}:${consumerSecret}`)}` },
     });
     const authData = await authResponse.json();
-    if (!authResponse.ok || typeof authData.access_token !== 'string') return;
+    if (!authResponse.ok || typeof authData.access_token !== 'string') {
+      console.error('M-Pesa status reconciliation could not authenticate.', { httpStatus: authResponse.status });
+      return 'unavailable';
+    }
 
     const timestamp = mpesaTimestamp();
     const queryResponse = await fetch(`${apiHost}/mpesa/stkpushquery/v1/query`, {
@@ -389,24 +401,43 @@ async function reconcileStkTransaction(
       }),
     });
     const queryData = await queryResponse.json();
-    if (!queryResponse.ok) return;
+    if (!queryResponse.ok) {
+      console.error('M-Pesa status query returned an HTTP error.', { httpStatus: queryResponse.status });
+      return 'unavailable';
+    }
 
     const resultCode = Number(queryData.ResultCode);
     if (resultCode === 0) {
-      await service.from('transactions').update({
+      const { error: updateError } = await service.from('transactions').update({
         status: 'completed',
         confirmed_at: new Date().toISOString(),
       }).eq('id', transaction.id).eq('status', 'processing');
-      return;
+      if (updateError) {
+        console.error('M-Pesa confirmed payment could not be saved.', updateError.message);
+        return 'unavailable';
+      }
+      console.info('M-Pesa status query confirmed and saved a payment.');
+      return 'confirmed';
     }
 
-    if (Number.isInteger(resultCode) && resultCode !== 4999) {
-      await service.from('transactions').update({
+    if (resultCode === 4999) return 'pending';
+
+    if (Number.isInteger(resultCode)) {
+      const { error: updateError } = await service.from('transactions').update({
         status: 'failed',
       }).eq('id', transaction.id).eq('status', 'processing');
+      if (updateError) {
+        console.error('M-Pesa failed payment result could not be saved.', updateError.message);
+        return 'unavailable';
+      }
+      console.warn('M-Pesa status query reports payment was not completed.', { resultCode });
+      return 'failed';
     }
+    console.error('M-Pesa status query returned no usable result code.');
+    return 'unavailable';
   } catch (error) {
     console.error('M-Pesa status reconciliation failed.', error instanceof Error ? error.message : 'Unknown error');
+    return 'unavailable';
   }
 }
 
