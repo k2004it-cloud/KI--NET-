@@ -106,8 +106,8 @@ interface CustomerBillingViewProps {
   receipt: CustomerReceipt | null;
   onStartPayment: (phone: string, planId: string, context: HotspotClientContext) => Promise<MpesaPaymentStart>;
   onGetPaymentStatus: (receiptCode: string) => Promise<MpesaPaymentStatus>;
+  onReconnectAccount: (phone: string, context: HotspotClientContext) => Promise<MpesaPaymentStatus>;
   onRedeemVoucher: (code: string) => Promise<CustomerReceipt | null>;
-  onReconnectAccount: (account: string) => CustomerReceipt | null;
   onReconnectCode: (code: string) => CustomerReceipt | null;
   paymentStatusLookupEnabled: boolean;
   customerUsername: string | null;
@@ -121,8 +121,8 @@ export function CustomerBillingView({
   receipt,
   onStartPayment,
   onGetPaymentStatus,
-  onRedeemVoucher,
   onReconnectAccount,
+  onRedeemVoucher,
   onReconnectCode,
   paymentStatusLookupEnabled,
   customerUsername,
@@ -142,6 +142,9 @@ export function CustomerBillingView({
   const [customerLoginName, setCustomerLoginName] = useState('');
   const [customerLoginPassword, setCustomerLoginPassword] = useState('');
   const [customerLoginMessage, setCustomerLoginMessage] = useState('');
+  const [hotspotUsername, setHotspotUsername] = useState('');
+  const [hotspotPassword, setHotspotPassword] = useState('');
+  const [hotspotLoginMessage, setHotspotLoginMessage] = useState('');
   const [phoneEntryOpen, setPhoneEntryOpen] = useState(false);
   const [paymentPromptOpen, setPaymentPromptOpen] = useState(false);
   const [paymentState, setPaymentState] = useState<'idle' | 'starting' | 'processing' | 'completed' | 'failed'>('idle');
@@ -351,14 +354,31 @@ export function CustomerBillingView({
     setShowVoucher(false);
   };
 
-  const submitAccount = (event: FormEvent<HTMLFormElement>) => {
+  const submitAccount = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const result = onReconnectAccount(account.trim());
-    if (!result) {
-      setReconnectMessage('Account not found. Check the number and try again.');
-      return;
+    setReconnectMessage('Checking this number and device…');
+    try {
+      const result = await onReconnectAccount(account.trim(), getHotspotClientContext());
+      if (result.status !== 'completed' || !result.hotspotAccess) {
+        setReconnectMessage('No completed purchase for this number was found on this device. Use your payment reference or reopen the Wi-Fi portal on the device used to pay.');
+        return;
+      }
+      const plan = plans.find((item) => item.name === result.planName);
+      if (!plan) {
+        setReconnectMessage('Purchase found, but package details are unavailable. Use the payment reference and contact support.');
+        return;
+      }
+      setSelectedPlanId(plan.id);
+      setPaymentReference(result.receiptCode);
+      setPaymentReceipt(result.mpesaReceipt ?? '');
+      setHotspotAccess(result.hotspotAccess);
+      setPaymentState('completed');
+      setPaymentPromptOpen(true);
+      setPhoneEntryOpen(false);
+      setReconnectMessage('');
+    } catch (error) {
+      setReconnectMessage(error instanceof Error ? error.message : 'Could not find a purchase. Check the number and try again.');
     }
-    setReconnectMessage('');
   };
 
   const submitPaymentCode = async (event: FormEvent<HTMLFormElement>) => {
@@ -409,6 +429,17 @@ export function CustomerBillingView({
   const submitCustomerLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setCustomerLoginMessage(await onCustomerSignIn(customerLoginName, customerLoginPassword) ?? '');
+  };
+
+  const submitHotspotCredentials = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const handoff = getHotspotLoginHandoff();
+    if (!handoff) {
+      setHotspotLoginMessage('Join the K NET Wi-Fi network and open its sign-in page first. The router provides secure CHAP sign-in details there.');
+      return;
+    }
+    setHotspotLoginMessage('Sending your Wi-Fi sign-in to the router…');
+    submitHotspotChapForm(handoff, hotspotUsername.trim(), hotspotPassword, getPortalDestination());
   };
 
   const continueToHotspotLogin = () => {
@@ -660,8 +691,8 @@ export function CustomerBillingView({
           </section>
         ) : (
           <form className="reconnect-card customer-account-card" onSubmit={submitCustomerLogin}>
-            <h2>Customer Account Sign In</h2>
-            <p>For customer accounts created by your network administrator.</p>
+            <h2>Customer Portal Account</h2>
+            <p>Sign in to a K NET portal account created by your network administrator. For Wi-Fi access, use the Wi-Fi username and password form below.</p>
             <label htmlFor="customer-username">Username</label>
             <input
               id="customer-username"
@@ -757,7 +788,7 @@ export function CustomerBillingView({
         </form>
 
         <form className="reconnect-card" onSubmit={submitAccount}>
-          <h2>Already Have an Active<br />Package/Account?</h2>
+          <h2>Reconnect with your phone number</h2>
           <label htmlFor="account-number">Registered M-Pesa Number</label>
           <input
             id="account-number"
@@ -770,6 +801,31 @@ export function CustomerBillingView({
           />
           {reconnectMessage && <p className="hotspot-error" role="alert">{reconnectMessage}</p>}
           <button type="submit">Reconnect</button>
+        </form>
+
+        <form className="reconnect-card" onSubmit={submitHotspotCredentials}>
+          <h2>Wi-Fi username and password</h2>
+          <p>Enter the Wi-Fi credentials from your K NET receipt or account. Open this page from the Wi-Fi sign-in portal to connect.</p>
+          <label htmlFor="hotspot-username">Wi-Fi username</label>
+          <input
+            id="hotspot-username"
+            type="text"
+            autoComplete="username"
+            value={hotspotUsername}
+            onChange={(event) => setHotspotUsername(event.target.value)}
+            required
+          />
+          <label htmlFor="hotspot-password">Wi-Fi password</label>
+          <input
+            id="hotspot-password"
+            type="password"
+            autoComplete="current-password"
+            value={hotspotPassword}
+            onChange={(event) => setHotspotPassword(event.target.value)}
+            required
+          />
+          {hotspotLoginMessage && <p className={hotspotLoginMessage.startsWith('Sending') ? 'mpesa-service-note' : 'hotspot-error'} role="status">{hotspotLoginMessage}</p>}
+          <button type="submit">Connect to Wi-Fi</button>
         </form>
 
         <form className="reconnect-card code-card" onSubmit={submitPaymentCode}>
@@ -785,6 +841,7 @@ export function CustomerBillingView({
             required
           />
           {codeMessage && <p className="hotspot-error" role="alert">{codeMessage}</p>}
+          <small>Use the reference shown after payment. Reconnect on the device you want to use.</small>
           <button type="submit">Check payment &amp; connect</button>
         </form>
 

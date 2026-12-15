@@ -69,3 +69,22 @@ export async function getMpesaPaymentStatus(receiptCode: string): Promise<MpesaP
   }
   return data as MpesaPaymentStatus;
 }
+
+export async function reconnectMpesaPaymentByPhone(
+  phone: string,
+  clientContext?: HotspotClientContext,
+): Promise<MpesaPaymentStatus> {
+  if (!supabase) throw new Error('Payment service is not configured.');
+  const { data, error } = await supabase.functions.invoke('mpesa-stk-push', {
+    body: {
+      action: 'reconnect-phone',
+      phone,
+      clientMac: clientContext?.clientMac ?? null,
+    },
+  });
+  if (error) throw new Error('Could not look up this M-Pesa number.');
+  if (!data || !['processing', 'completed', 'failed'].includes(data.status)) {
+    throw new Error(typeof data?.error === 'string' ? data.error : 'No Wi-Fi purchase was found for this device and number.');
+  }
+  return data as MpesaPaymentStatus;
+}

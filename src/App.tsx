@@ -15,7 +15,7 @@ import {
   saveVoucher,
 } from './lib/billingRepository';
 import { supabase, supabaseAdminWritesEnabled, supabaseConfigured } from './lib/supabase';
-import { getMpesaPaymentStatus, startMpesaPayment } from './lib/mpesaPayments';
+import { getMpesaPaymentStatus, reconnectMpesaPaymentByPhone, startMpesaPayment } from './lib/mpesaPayments';
 import { staffAuthEmail, usernameAuthEmail } from './lib/customerAuth';
 import {
   changeAdminPassword as changeAdminPasswordInSupabase,
@@ -42,13 +42,6 @@ function readStoredRecords<T>(key: string, fallback: T): T {
   } catch {
     return fallback;
   }
-}
-
-function normalizeKenyanPhone(phone: string) {
-  let digits = phone.replace(/\D/g, '');
-  if (digits.startsWith('254')) digits = digits.slice(3);
-  if (digits.startsWith('0')) digits = digits.slice(1);
-  return digits;
 }
 
 function isVoucherExpired(voucher: VoucherCodeRecord, now = Date.now()) {
@@ -253,26 +246,6 @@ export default function App() {
     return receipt;
   };
 
-  const reconnectAccount = (account: string): CustomerReceipt | null => {
-    const normalizedAccount = normalizeKenyanPhone(account);
-    const transaction = transactions.find((item) =>
-      item.status === 'completed' &&
-      normalizeKenyanPhone(item.phoneNumber) === normalizedAccount,
-    );
-    if (!transaction) return null;
-    const plan = planForTransaction(transaction);
-    if (!plan) return null;
-    const receipt: CustomerReceipt = {
-      reference: transaction.receiptCode,
-      planName: transaction.planName,
-      durationLabel: plan.durationLabel,
-      amountKsh: transaction.amountKsh,
-      paymentMethod: 'M-Pesa',
-    };
-    setCustomerReceipt(receipt);
-    return receipt;
-  };
-
   const reconnectCode = (code: string): CustomerReceipt | null => {
     const transaction = transactions.find((item) =>
       item.receiptCode.toUpperCase() === code.toUpperCase() && item.status === 'completed',
@@ -446,8 +419,8 @@ export default function App() {
           receipt={customerReceipt}
           onStartPayment={startMpesaPayment}
           onGetPaymentStatus={getMpesaPaymentStatus}
+          onReconnectAccount={(phone, context) => reconnectMpesaPaymentByPhone(phone, context)}
           onRedeemVoucher={redeemVoucher}
-          onReconnectAccount={reconnectAccount}
           onReconnectCode={reconnectCode}
           paymentStatusLookupEnabled={supabaseConfigured}
           customerUsername={customerUsername}

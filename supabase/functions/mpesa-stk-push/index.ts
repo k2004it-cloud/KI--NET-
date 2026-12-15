@@ -32,8 +32,43 @@ Deno.serve(async (request: Request) => {
   }
 
   if (body.action === 'status') return handleStatus(service, body);
+  if (body.action === 'reconnect-phone') return reconnectByPhone(request, service, serviceKey, body);
   return startStkPush(request, service, projectUrl, serviceKey, body);
 });
+
+async function reconnectByPhone(request: Request, service: ReturnType<typeof createClient>, serviceKey: string, body: JsonRecord) {
+  const phone = normalizePhone(typeof body.phone === 'string' ? body.phone : '');
+  const clientMac = normalizeMac(typeof body.clientMac === 'string' ? body.clientMac : '');
+  if (!phone || !clientMac) {
+    return json({ error: 'Enter the M-Pesa number and open this page from the Wi-Fi portal on the device you want to connect.' }, 400);
+  }
+
+  const originIp = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
+    ?? request.headers.get('x-real-ip')
+    ?? 'unknown';
+  const ipHash = await sha256(`${serviceKey}:phone-reconnect:${originIp}`);
+  const { data: allowed, error: limitError } = await service.rpc('consume_voucher_redemption_attempt', { p_ip_hash: ipHash });
+  if (limitError) {
+    console.error('Phone reconnect rate limit check failed.', limitError.message);
+    return json({ error: 'Reconnect service is temporarily unavailable.' }, 503);
+  }
+  if (!allowed) return json({ error: 'Too many reconnect attempts. Please try again in 15 minutes.' }, 429);
+
+  const { data: transaction, error } = await service.from('transactions')
+    .select('receipt_code')
+    .eq('phone_number', `+${phone}`)
+    .eq('hotspot_client_mac', clientMac)
+    .eq('status', 'completed')
+    .order('confirmed_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    console.error('Phone reconnect lookup failed.', error.message);
+    return json({ error: 'Reconnect service is temporarily unavailable.' }, 503);
+  }
+  if (!transaction) return json({ error: 'No completed purchase for this number was found on this device. Use the payment reference or connect on the device used to pay.' }, 404);
+  return handleStatus(service, { receiptCode: transaction.receipt_code });
+}
 
 async function startStkPush(request: Request, service: ReturnType<typeof createClient>, projectUrl: string, serviceKey: string, body: JsonRecord) {
   const consumerKey = Deno.env.get('MPESA_CONSUMER_KEY');
