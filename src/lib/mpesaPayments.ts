@@ -34,6 +34,8 @@ export interface MpesaPaymentStatus {
     failureReason: string | null;
     sessionActive: boolean;
     sessionCheckedAt: string | null;
+    durationHours: number;
+    activatedAt: string | null;
   } | null;
 }
 

@@ -155,6 +155,8 @@ export function CustomerBillingView({
   const [connectionVerification, setConnectionVerification] = useState<
     'checking' | 'activated' | 'pending' | 'provisioning_failed' | 'payment_failed' | 'not_found'
   >('checking');
+  const [connectionDetails, setConnectionDetails] = useState<MpesaPaymentStatus | null>(null);
+  const [connectionNow, setConnectionNow] = useState(Date.now());
   const [connectionRetryCount, setConnectionRetryCount] = useState(0);
   const phoneInputRef = useRef<HTMLInputElement>(null);
   const routerLoginSubmitted = useRef<string | null>(null);
@@ -288,6 +290,7 @@ export function CustomerBillingView({
         const result = await onGetPaymentStatus(connectedReceiptCode);
         if (!active) return;
         if (result.status === 'failed') {
+          setConnectionDetails(result);
           setConnectionVerification('payment_failed');
           finished = true;
         } else if (
@@ -295,9 +298,11 @@ export function CustomerBillingView({
           && result.hotspotAccess?.status === 'activated'
           && isHotspotSessionFresh(result.hotspotAccess)
         ) {
+          setConnectionDetails(result);
           setConnectionVerification('activated');
           finished = true;
         } else {
+          setConnectionDetails(result);
           setConnectionVerification(result.hotspotAccess?.status === 'provisioning_failed' ? 'provisioning_failed' : 'checking');
         }
       } catch {
@@ -322,9 +327,8 @@ export function CustomerBillingView({
 
   useEffect(() => {
     if (!isConnectedPage || connectionVerification !== 'activated') return;
-    const destination = getPortalDestination();
-    const timer = window.setTimeout(() => window.location.assign(destination), 2500);
-    return () => window.clearTimeout(timer);
+    const timer = window.setInterval(() => setConnectionNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
   }, [connectionVerification, isConnectedPage]);
 
   const selectPlan = (planId: string) => {
@@ -514,6 +518,16 @@ export function CustomerBillingView({
   }, [hotspotAccess, paymentPromptOpen, paymentReference, paymentState]);
 
   if (isConnectedPage) {
+    const access = connectionDetails?.hotspotAccess;
+    const expiresAt = access?.activatedAt && access.durationHours
+      ? new Date(Date.parse(access.activatedAt) + access.durationHours * 60 * 60 * 1000)
+      : null;
+    const remainingMs = expiresAt ? Math.max(0, expiresAt.getTime() - connectionNow) : null;
+    const remainingText = remainingMs === null
+      ? null
+      : remainingMs <= 0
+        ? 'Expired'
+        : `${Math.floor(remainingMs / 3_600_000)}h ${Math.floor((remainingMs % 3_600_000) / 60_000)}m`;
     const connectedCopy = {
       checking: {
         title: 'Checking your connection',
@@ -549,6 +563,20 @@ export function CustomerBillingView({
             <span className="checkout-step-label">K NET HOTSPOT</span>
             <h1>{connectedCopy.title}</h1>
             <p>{connectedCopy.body}</p>
+            {connectionVerification === 'activated' && connectionDetails && (
+              <>
+                <p className="connected-celebration">YOU ARE NOW CONNECTED TO K-NET WIFI. ENJOY YOUR INTERNET!</p>
+                <dl className="connected-details">
+                  <div><dt>Package</dt><dd>{connectionDetails.planName}</dd></div>
+                  <div><dt>Amount paid</dt><dd><KshCurrency amount={connectionDetails.amountKsh} /></dd></div>
+                  <div><dt>M-Pesa receipt</dt><dd>{connectionDetails.mpesaReceipt || 'Confirmed'}</dd></div>
+                  {expiresAt && <div><dt>Subscription expires</dt><dd>{expiresAt.toLocaleString('en-KE')}</dd></div>}
+                  {remainingText && <div><dt>Time remaining</dt><dd>{remainingText}</dd></div>}
+                </dl>
+                <a className="mpesa-confirm-button connected-return" href="/customer">Buy another package</a>
+                <a className="connected-support" href="tel:0720462048">Need help? Contact K NET support</a>
+              </>
+            )}
             {connectionVerification === 'pending' || connectionVerification === 'provisioning_failed' ? (
               <button
                 type="button"

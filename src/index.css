@@ -1426,6 +1426,47 @@
   margin: 0;
 }
 
+.connected-celebration {
+  color: #ffd047 !important;
+  font-weight: 800;
+}
+
+.connected-details {
+  display: grid;
+  width: 100%;
+  gap: 8px;
+  margin: 4px 0;
+  text-align: left;
+}
+
+.connected-details > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(91, 167, 226, 0.3);
+  border-radius: 9px;
+  background: rgba(20, 49, 80, 0.48);
+}
+
+.connected-details dt {
+  color: #cadaeb;
+  font-size: 12px;
+}
+
+.connected-details dd {
+  margin: 0;
+  color: #ffd047;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: right;
+}
+
+.connected-support {
+  color: #d5e7fa;
+  font-size: 12px;
+}
+
 .connected-card h1 {
   font-size: clamp(26px, 6vw, 34px);
 }

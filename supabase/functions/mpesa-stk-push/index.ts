@@ -245,13 +245,13 @@ async function handleCallback(request: Request, service: ReturnType<typeof creat
   if (!checkoutId || !Number.isInteger(resultCode)) return json({ ResultCode: 1, ResultDesc: 'Invalid callback.' }, 400);
 
   const { data: transaction, error } = await service.from('transactions')
-    .select('id,status,provider_checkout_id,amount_ksh,phone_number')
+    .select('id,status,provider_checkout_id,provider_receipt_number,amount_ksh,phone_number')
     .eq('callback_token', token)
     .maybeSingle();
   if (error || !transaction || (transaction.provider_checkout_id && transaction.provider_checkout_id !== checkoutId)) {
     return json({ ResultCode: 1, ResultDesc: 'Transaction not found.' }, 404);
   }
-  if (transaction.status !== 'processing') return json({ ResultCode: 0, ResultDesc: 'Callback already handled.' }, 200);
+  if (transaction.status === 'failed') return json({ ResultCode: 0, ResultDesc: 'Callback already handled.' }, 200);
 
   if (resultCode !== 0) {
     const resultDescription = typeof stk?.ResultDesc === 'string'
@@ -270,6 +270,30 @@ async function handleCallback(request: Request, service: ReturnType<typeof creat
   if (amount !== transaction.amount_ksh || callbackPhone !== normalizePhone(transaction.phone_number) || !/^[A-Z0-9]{8,16}$/.test(mpesaReceipt)) {
     console.error('M-Pesa callback did not match the pending transaction.');
     return json({ ResultCode: 1, ResultDesc: 'Callback details did not match.' }, 400);
+  }
+
+  if (transaction.status === 'completed') {
+    const { data: updated, error: updateError } = await service.from('transactions').update({
+      provider_receipt_number: mpesaReceipt,
+    }).eq('id', transaction.id)
+      .eq('status', 'completed')
+      .is('provider_receipt_number', null)
+      .select('id')
+      .maybeSingle();
+    if (updateError) {
+      console.error('Could not save M-Pesa receipt for a previously confirmed payment.', updateError.message);
+      return json({ ResultCode: 1, ResultDesc: 'Could not save payment receipt.' }, 500);
+    }
+    if (!updated) {
+      const { data: latest, error: latestError } = await service.from('transactions')
+        .select('provider_receipt_number')
+        .eq('id', transaction.id)
+        .maybeSingle();
+      if (latestError || latest?.provider_receipt_number !== mpesaReceipt) {
+        return json({ ResultCode: 1, ResultDesc: 'Payment receipt does not match the confirmed transaction.' }, 409);
+      }
+    }
+    return json({ ResultCode: 0, ResultDesc: 'Callback received.' }, 200);
   }
 
   const { error: updateError } = await service.from('transactions').update({
@@ -321,7 +345,7 @@ async function handleStatus(service: ReturnType<typeof createClient>, body: Json
   if (refreshed.status === 'completed') {
     paymentConfirmation = 'confirmed';
     const { data: access, error: accessError } = await service.from('hotspot_access')
-      .select('username,password,status,router_user_ready_at,last_error,session_active,session_checked_at')
+      .select('username,password,status,router_user_ready_at,last_error,session_active,session_checked_at,duration_hours,activated_at')
       .eq('transaction_id', refreshed.id)
       .maybeSingle();
     if (accessError) {
@@ -339,6 +363,8 @@ async function handleStatus(service: ReturnType<typeof createClient>, body: Json
           failureReason: access.last_error,
           sessionActive: Boolean(access.session_active && sessionCheckIsFresh),
           sessionCheckedAt: typeof checkedAt === 'string' ? checkedAt : null,
+          durationHours: access.duration_hours,
+          activatedAt: typeof access.activated_at === 'string' ? access.activated_at : null,
         };
       } else {
         console.error('HotSpot access row has an unknown activation status.', access.status);
