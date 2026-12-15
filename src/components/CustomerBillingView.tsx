@@ -70,6 +70,13 @@ function getPortalDestination() {
   }
 }
 
+function getManagedConnectedDestination() {
+  const destination = new URL('/customer', window.location.origin);
+  destination.searchParams.set('managed_wifi', 'connected');
+  destination.searchParams.set('dst', getPortalDestination());
+  return destination.toString();
+}
+
 function isHotspotSessionFresh(access: MpesaPaymentStatus['hotspotAccess']) {
   if (!access?.sessionActive || !access.sessionCheckedAt) return false;
   const ageMs = Date.now() - Date.parse(access.sessionCheckedAt);
@@ -170,6 +177,8 @@ export function CustomerBillingView({
 
   const isConnectedPage = window.location.pathname.replace(/\/+$/, '') === '/connected';
   const connectedReceiptCode = new URLSearchParams(window.location.search).get('receipt')?.trim().toUpperCase() ?? '';
+  const managedWifiConnected = new URLSearchParams(window.location.search).get('managed_wifi') === 'connected';
+  const hasManagedHotspotHandoff = Boolean(getHotspotLoginHandoff());
   const selectedPlan = plans.find((plan) => plan.id === selectedPlanId);
   const hotspotLoginHandoff = paymentState === 'completed' ? getHotspotLoginHandoff() : null;
   const routerSessionActive = isHotspotSessionFresh(hotspotAccess);
@@ -498,7 +507,12 @@ export function CustomerBillingView({
       return;
     }
     setHotspotLoginMessage('Sending your Wi-Fi sign-in to the router…');
-    submitHotspotChapForm(handoff, hotspotUsername.trim(), hotspotPassword, getPortalDestination());
+    submitHotspotChapForm(
+      handoff,
+      hotspotUsername.trim(),
+      hotspotPassword,
+      customerUsername ? getManagedConnectedDestination() : getPortalDestination(),
+    );
   };
 
   const continueToHotspotLogin = () => {
@@ -532,7 +546,7 @@ export function CustomerBillingView({
     setCustomerLoginMessage('Account verified. Preparing this device’s Wi-Fi sign-in…');
     void onGetManagedWifiCredentials().then((wifi) => {
       setCustomerLoginMessage('Account verified. Connecting this device to K NET Wi-Fi…');
-      submitHotspotChapForm(handoff, wifi.username, wifi.password, getPortalDestination());
+      submitHotspotChapForm(handoff, wifi.username, wifi.password, getManagedConnectedDestination());
     }).catch((error: unknown) => {
       setCustomerLoginMessage(error instanceof Error ? error.message : 'Could not prepare Wi-Fi sign-in.');
     });
@@ -812,10 +826,16 @@ export function CustomerBillingView({
 
         {customerUsername ? (
           <section className="reconnect-card customer-account-card" aria-live="polite">
-            <h2>Welcome, {customerUsername}</h2>
-            <p>Your managed account includes 10 Mbps Wi-Fi access until an administrator revokes it.</p>
+            <h2>{managedWifiConnected ? `Welcome, ${customerUsername}` : `Connecting ${customerUsername} to K NET Wi-Fi…`}</h2>
+            <p>{managedWifiConnected
+              ? 'Your device is connected. Your managed account includes 10 Mbps Wi-Fi access until an administrator revokes it.'
+              : hasManagedHotspotHandoff
+                ? 'Your account is verified. We’re signing this device into Wi-Fi now; keep this page open.'
+                : 'Your portal account is signed in. Open the K NET captive portal from this Wi-Fi network to connect this device.'}</p>
             {customerLoginMessage && <p role="status">{customerLoginMessage}</p>}
-            <button type="button" onClick={() => { void onCustomerSignOut(); }}>Sign out</button>
+            {managedWifiConnected
+              ? <button type="button" onClick={() => window.location.assign(getPortalDestination())}>Continue browsing</button>
+              : <button type="button" onClick={() => { void onCustomerSignOut(); }}>Sign out</button>}
           </section>
         ) : (
           <form className="reconnect-card customer-account-card" onSubmit={submitCustomerLogin}>
