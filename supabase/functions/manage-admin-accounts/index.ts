@@ -6,7 +6,7 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-type Action = 'list' | 'create' | 'reset-password';
+type Action = 'list' | 'create' | 'create-superadmin' | 'reset-password';
 
 Deno.serve(async (request: Request) => {
   if (request.method === 'OPTIONS') return json({ ok: true }, 200);
@@ -46,15 +46,16 @@ Deno.serve(async (request: Request) => {
   if (action === 'list') {
     const { data, error } = await service
       .from('profiles')
-      .select('user_id,username,created_at,must_change_password')
-      .eq('role', 'admin')
+      .select('user_id,username,role,created_at,must_change_password')
+      .in('role', ['admin', 'superadmin'])
       .order('created_at', { ascending: false })
       .limit(200);
     if (error) return json({ error: 'Administrator list could not be loaded.' }, 500);
     return json({ accounts: data ?? [] }, 200);
   }
 
-  if (action === 'create') {
+  if (action === 'create' || action === 'create-superadmin') {
+    const role = action === 'create-superadmin' ? 'superadmin' : 'admin';
     const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
     const password = typeof body.password === 'string' ? body.password : '';
     if (!/^[a-z0-9][a-z0-9._-]{2,29}$/.test(username)) {
@@ -80,9 +81,9 @@ Deno.serve(async (request: Request) => {
 
     const { data: account, error: updateError } = await service
       .from('profiles')
-      .update({ username, account_type: 'standard', role: 'admin', must_change_password: true })
+      .update({ username, account_type: 'standard', role, must_change_password: true })
       .eq('user_id', created.user.id)
-      .select('user_id,username,created_at,must_change_password')
+      .select('user_id,username,role,created_at,must_change_password')
       .single();
     if (updateError || !account) {
       await service.auth.admin.deleteUser(created.user.id);
@@ -92,9 +93,9 @@ Deno.serve(async (request: Request) => {
 
     const { error: auditError } = await service.from('admin_audit_log').insert({
       actor_user_id: callerData.user.id,
-      action: 'admin_created',
+      action: role === 'superadmin' ? 'superadmin_created' : 'admin_created',
       target_user_id: created.user.id,
-      details: { username },
+      details: { username, role },
     });
     if (auditError) console.error('Administrator creation audit entry failed.', auditError.message);
     return json({ account }, 201);
@@ -109,7 +110,7 @@ Deno.serve(async (request: Request) => {
     }
 
     const { data: target, error: targetError } = await service
-      .from('profiles').select('user_id,username,must_change_password').eq('user_id', targetUserId).eq('role', 'admin').maybeSingle();
+      .from('profiles').select('user_id,username,must_change_password').eq('user_id', targetUserId).in('role', ['admin', 'superadmin']).maybeSingle();
     if (targetError || !target) return json({ error: 'Administrator account was not found.' }, 404);
 
     const { error: profileUpdateError } = await service.from('profiles')

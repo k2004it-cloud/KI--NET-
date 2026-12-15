@@ -3,6 +3,7 @@ import { supabase } from './supabase';
 export interface AdminAccount {
   user_id: string;
   username: string;
+  role: 'admin' | 'superadmin';
   created_at: string;
   must_change_password: boolean;
 }
@@ -22,6 +23,11 @@ export async function listAdminAccounts() {
 
 export async function createAdminAccount(username: string, password: string) {
   const result = await invokeAdmin<{ account: AdminAccount }>({ action: 'create', username, password });
+  return result.account;
+}
+
+export async function createSuperadminAccount(username: string, password: string) {
+  const result = await invokeAdmin<{ account: AdminAccount }>({ action: 'create-superadmin', username, password });
   return result.account;
 }
 

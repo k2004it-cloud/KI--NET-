@@ -4001,7 +4001,8 @@
   font-weight: 650;
 }
 
-.managed-customer-form input {
+.managed-customer-form input,
+.managed-customer-form select {
   width: 100%;
   min-height: 42px;
   padding: 0 11px;

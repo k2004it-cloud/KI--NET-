@@ -4,13 +4,14 @@ import type { AdminAccount } from '../lib/adminRepository';
 interface Props {
   accounts: AdminAccount[];
   onLoad: () => Promise<void>;
-  onCreate: (username: string, password: string) => Promise<void>;
+  onCreate: (username: string, password: string, role: 'admin' | 'superadmin') => Promise<void>;
   onResetPassword: (userId: string, password: string) => Promise<void>;
 }
 
 export function AdminAccountManagementPanel({ accounts, onLoad, onCreate, onResetPassword }: Props) {
   const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [newRole, setNewRole] = useState<'admin' | 'superadmin'>('admin');
   const [resetPasswords, setResetPasswords] = useState<Record<string, string>>({});
   const [issuedCredential, setIssuedCredential] = useState<{ username: string; password: string } | null>(null);
   const [message, setMessage] = useState('');
@@ -23,11 +24,11 @@ export function AdminAccountManagementPanel({ accounts, onLoad, onCreate, onRese
     setBusy(true);
     setMessage('');
     try {
-      await onCreate(newUsername, newPassword);
+      await onCreate(newUsername, newPassword, newRole);
       setIssuedCredential({ username: newUsername.trim().toLowerCase(), password: newPassword });
       setNewUsername('');
       setNewPassword('');
-      setMessage('Admin created. Share the temporary password securely; they must change it at first sign-in.');
+      setMessage(`${newRole === 'superadmin' ? 'Superadmin' : 'Admin'} created. Share the temporary password securely; they must change it at first sign-in.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Admin account could not be created.');
     } finally {
@@ -64,9 +65,14 @@ export function AdminAccountManagementPanel({ accounts, onLoad, onCreate, onRese
     </section>}
     <div className="managed-customers-view">
       <form className="managed-customer-form" onSubmit={submitCreate}>
-        <small className="managed-customer-eyebrow">NEW ADMIN</small>
-        <h2>Create an admin account</h2>
-        <p>Admins can manage billing, packages, vouchers, and customer accounts. They cannot access superadmin maintenance.</p>
+        <small className="managed-customer-eyebrow">NEW STAFF ACCOUNT</small>
+        <h2>Create an administrator account</h2>
+        <p>Superadmins can manage administrator accounts. Admins can manage billing, packages, vouchers, and customer accounts.</p>
+        <label htmlFor="new-admin-role">Access level</label>
+        <select id="new-admin-role" value={newRole} onChange={(event) => setNewRole(event.target.value as 'admin' | 'superadmin')}>
+          <option value="admin">Admin</option>
+          <option value="superadmin">Superadmin</option>
+        </select>
         <label htmlFor="new-admin-username">Username</label>
         <input id="new-admin-username" autoComplete="off" minLength={3} maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,29}" value={newUsername} onChange={(event) => setNewUsername(event.target.value)} required />
         <label htmlFor="new-admin-password">Temporary password</label>
@@ -81,7 +87,7 @@ export function AdminAccountManagementPanel({ accounts, onLoad, onCreate, onRese
         </div>
         <div className="managed-admin-rows">
           {accounts.map((account) => <article className="managed-admin-row" key={account.user_id}>
-            <div><strong>{account.username}</strong><small>{account.must_change_password ? 'Password change required' : `Created ${new Date(account.created_at).toLocaleDateString()}`}</small></div>
+            <div><strong>{account.username}</strong><small>{account.role === 'superadmin' ? 'Superadmin' : 'Admin'} · {account.must_change_password ? 'Password change required' : `Created ${new Date(account.created_at).toLocaleDateString()}`}</small></div>
             <input aria-label={`Temporary password for ${account.username}`} type="password" autoComplete="new-password" minLength={12} maxLength={72} placeholder="New temporary password" value={resetPasswords[account.user_id] ?? ''} onChange={(event) => setResetPasswords((current) => ({ ...current, [account.user_id]: event.target.value }))} />
             <button type="button" disabled={busy} onClick={() => void submitReset(account)}>{busy ? 'Working…' : 'Reset password'}</button>
           </article>)}

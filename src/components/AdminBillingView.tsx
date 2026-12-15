@@ -55,6 +55,7 @@ interface AdminBillingViewProps {
   onCreateCustomerAccount: (username: string, password: string) => Promise<void>;
   onLoadAdminAccounts: () => Promise<void>;
   onCreateAdminAccount: (username: string, password: string) => Promise<void>;
+  onCreateSuperadminAccount: (username: string, password: string) => Promise<void>;
   onResetAdminPassword: (userId: string, password: string) => Promise<void>;
   onSignOut: () => Promise<void>;
 }
@@ -245,6 +246,7 @@ export function AdminBillingView({
   onCreateCustomerAccount,
   onLoadAdminAccounts,
   onCreateAdminAccount,
+  onCreateSuperadminAccount,
   onResetAdminPassword,
   onSignOut,
 }: AdminBillingViewProps) {
@@ -743,7 +745,10 @@ export function AdminBillingView({
 
           {showAdminAccounts && <section className="dashboard-panel admin-system-panel admin-account-panel" id="admin-accounts">
             <div className="panel-heading"><div><h2>Administrator maintenance</h2><p>Superadmin access only</p></div><span className="live-tag">Protected</span></div>
-            <AdminAccountManagementPanel accounts={adminAccounts} onLoad={onLoadAdminAccounts} onCreate={onCreateAdminAccount} onResetPassword={onResetAdminPassword} />
+            <AdminAccountManagementPanel accounts={adminAccounts} onLoad={onLoadAdminAccounts} onCreate={async (username, password, role) => {
+              if (role === 'superadmin') await onCreateSuperadminAccount(username, password);
+              else await onCreateAdminAccount(username, password);
+            }} onResetPassword={onResetAdminPassword} />
           </section>}
 
           <section className="dashboard-footer-note">

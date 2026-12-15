@@ -20,6 +20,7 @@ import { staffAuthEmail, usernameAuthEmail } from './lib/customerAuth';
 import {
   changeAdminPassword as changeAdminPasswordInSupabase,
   createAdminAccount as createAdminAccountInSupabase,
+  createSuperadminAccount as createSuperadminAccountInSupabase,
   listAdminAccounts,
   resetAdminPassword as resetAdminPasswordInSupabase,
   type AdminAccount,
@@ -373,6 +374,11 @@ export default function App() {
     await refreshAdminAccounts();
   };
 
+  const createSuperadminAccount = async (username: string, password: string) => {
+    await createSuperadminAccountInSupabase(username, password);
+    await refreshAdminAccounts();
+  };
+
   const resetAdminPassword = async (userId: string, password: string) => {
     await resetAdminPasswordInSupabase(userId, password);
     await refreshAdminAccounts();
@@ -429,6 +435,7 @@ export default function App() {
               onCreateCustomerAccount={createManagedCustomer}
               onLoadAdminAccounts={refreshAdminAccounts}
               onCreateAdminAccount={createAdminAccount}
+              onCreateSuperadminAccount={createSuperadminAccount}
               onResetAdminPassword={resetAdminPassword}
               onSignOut={adminSignOut}
             />
