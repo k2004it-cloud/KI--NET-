@@ -184,8 +184,13 @@ export default function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'customer_announcements' }, () => { void refreshAnnouncements(); })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'wifi_plans' }, () => { void refreshCustomerPlans(); })
       .subscribe();
+    const refreshTimer = window.setInterval(() => {
+      void refreshAnnouncements();
+      void refreshCustomerPlans();
+    }, 30_000);
     return () => {
       active = false;
+      window.clearInterval(refreshTimer);
       void client.removeChannel(channel);
     };
   }, []);
