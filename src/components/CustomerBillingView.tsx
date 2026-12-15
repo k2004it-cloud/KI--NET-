@@ -160,6 +160,7 @@ export function CustomerBillingView({
   const [connectionRetryCount, setConnectionRetryCount] = useState(0);
   const phoneInputRef = useRef<HTMLInputElement>(null);
   const routerLoginSubmitted = useRef<string | null>(null);
+  const paymentStartInFlight = useRef(false);
 
   const isConnectedPage = window.location.pathname.replace(/\/+$/, '') === '/connected';
   const connectedReceiptCode = new URLSearchParams(window.location.search).get('receipt')?.trim().toUpperCase() ?? '';
@@ -169,6 +170,7 @@ export function CustomerBillingView({
 
   const submitPayment = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (paymentStartInFlight.current) return;
     if (!selectedPlan) {
       setMessage('Select a package first.');
       return;
@@ -182,8 +184,10 @@ export function CustomerBillingView({
       return;
     }
 
+    paymentStartInFlight.current = true;
     setMessage('');
     setPaymentPromptOpen(true);
+    setPhoneEntryOpen(false);
     setPaymentState('starting');
     setPaymentReference('');
     setPaymentReceipt('');
@@ -195,6 +199,8 @@ export function CustomerBillingView({
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'M-Pesa request could not be started.');
       setPaymentState('failed');
+    } finally {
+      paymentStartInFlight.current = false;
     }
   };
 
@@ -216,12 +222,10 @@ export function CustomerBillingView({
           setMessage('The M-Pesa request was not completed. You can try again.');
         } else if (attempts >= 80) {
           setMessage('We have not received payment confirmation yet. If you approved the M-Pesa prompt, tap “Check payment status”. Do not pay again while this reference is pending.');
-          setPaymentState('idle');
         }
       } catch {
         if (active && attempts >= 80) {
           setMessage('Payment status is delayed. If you approved the M-Pesa prompt, tap “Check payment status”. Do not pay again while this reference is pending.');
-          setPaymentState('idle');
         }
       }
     };
@@ -444,7 +448,7 @@ export function CustomerBillingView({
         setPaymentState('failed');
         setMessage('M-Pesa reports this request was not completed. Check your M-Pesa message before starting another payment.');
       } else if (result.paymentConfirmation === 'unavailable') {
-        setPaymentState('idle');
+        setPaymentState('processing');
         setMessage('We could not verify this request with M-Pesa right now. Keep this reference and do not pay again; try checking again shortly.');
       } else {
         setPaymentState('processing');
@@ -651,12 +655,14 @@ export function CustomerBillingView({
             <section className="checkout-card mpesa-checkout-prompt" role="dialog" aria-modal="true" aria-labelledby="mpesa-prompt-title">
               <span className="mpesa-prompt-mark" aria-hidden="true">M</span>
               <span className="checkout-step-label">PAYMENT REQUEST</span>
-              <h1 id="mpesa-prompt-title">{paymentState === 'completed' ? 'Payment confirmed' : paymentState === 'failed' ? 'Payment not completed' : paymentState === 'starting' ? 'Sending request…' : 'Check your phone'}</h1>
+              <h1 id="mpesa-prompt-title">{paymentState === 'completed' ? 'Payment received — connecting you' : paymentState === 'failed' ? 'Payment not completed' : paymentState === 'starting' ? 'Sending M-Pesa prompt…' : 'Waiting for payment'}</h1>
               <p>{paymentState === 'completed'
-                ? <>M-Pesa confirmed your payment to <strong>{phone}</strong>.</>
+                ? <>M-Pesa confirmed your payment to <strong>{phone}</strong>. We are connecting your device now. Do not pay again.</>
                 : paymentState === 'failed'
-                  ? <>The request to <strong>{phone}</strong> was not completed.</>
-                  : <>Approve the M-Pesa prompt on <strong>{phone}</strong> using your PIN. We are waiting for confirmation.</>}
+                  ? <>M-Pesa did not confirm this payment request to <strong>{phone}</strong>. Check your M-Pesa message before trying again.</>
+                  : paymentState === 'starting'
+                    ? <>We are sending the request to <strong>{phone}</strong>. Keep this page open; do not send another request.</>
+                    : <>Approve the M-Pesa prompt on <strong>{phone}</strong> using your PIN. We are checking this payment automatically. Keep this page open and do not request or pay again.</>}
               </p>
               <div className="checkout-plan-summary">
                 <span>{selectedPlan.durationLabel} package</span>
@@ -664,7 +670,7 @@ export function CustomerBillingView({
               </div>
               {paymentReference && <p className="mpesa-service-note">Reference: <strong>{paymentReference}</strong>{paymentReceipt ? ` · M-Pesa code: ${paymentReceipt}` : ''}</p>}
               {message && <p className="hotspot-error" role="status">{message}</p>}
-              {(paymentState === 'processing' || paymentState === 'idle') && paymentReference && (
+              {paymentState === 'processing' && paymentReference && (
                 <button
                   type="button"
                   className="mpesa-confirm-button"
