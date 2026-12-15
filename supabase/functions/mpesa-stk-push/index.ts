@@ -58,7 +58,7 @@ async function reconnectByPhone(request: Request, service: ReturnType<typeof cre
     .select('receipt_code')
     .eq('phone_number', `+${phone}`)
     .eq('hotspot_client_mac', clientMac)
-    .eq('status', 'completed')
+    .in('status', ['completed', 'processing'])
     .order('confirmed_at', { ascending: false })
     .limit(1)
     .maybeSingle();

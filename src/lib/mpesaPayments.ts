@@ -36,6 +36,21 @@ export interface MpesaPaymentStatus {
   } | null;
 }
 
+async function functionErrorMessage(error: unknown, fallback: string) {
+  if (error && typeof error === 'object' && 'context' in error) {
+    const context = (error as { context?: unknown }).context;
+    if (context instanceof Response) {
+      try {
+        const body = await context.clone().json() as { error?: unknown };
+        if (typeof body.error === 'string' && body.error.trim()) return body.error;
+      } catch {
+        // Use the generic message when the function error has no JSON body.
+      }
+    }
+  }
+  return fallback;
+}
+
 export async function startMpesaPayment(
   phone: string,
   planId: string,
@@ -63,7 +78,7 @@ export async function getMpesaPaymentStatus(receiptCode: string): Promise<MpesaP
   const { data, error } = await supabase.functions.invoke('mpesa-stk-push', {
     body: { action: 'status', receiptCode },
   });
-  if (error) throw new Error('Could not check payment status.');
+  if (error) throw new Error(await functionErrorMessage(error, 'Could not check payment status.'));
   if (!data || !['processing', 'completed', 'failed'].includes(data.status)) {
     throw new Error('Payment status could not be read.');
   }
@@ -82,7 +97,7 @@ export async function reconnectMpesaPaymentByPhone(
       clientMac: clientContext?.clientMac ?? null,
     },
   });
-  if (error) throw new Error('Could not look up this M-Pesa number.');
+  if (error) throw new Error(await functionErrorMessage(error, 'Could not look up this M-Pesa number.'));
   if (!data || !['processing', 'completed', 'failed'].includes(data.status)) {
     throw new Error(typeof data?.error === 'string' ? data.error : 'No Wi-Fi purchase was found for this device and number.');
   }

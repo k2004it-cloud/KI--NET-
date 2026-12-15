@@ -148,6 +148,7 @@ export function CustomerBillingView({
   const [phoneEntryOpen, setPhoneEntryOpen] = useState(false);
   const [paymentPromptOpen, setPaymentPromptOpen] = useState(false);
   const [paymentState, setPaymentState] = useState<'idle' | 'starting' | 'processing' | 'completed' | 'failed'>('idle');
+  const [paymentCheckBusy, setPaymentCheckBusy] = useState(false);
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentReceipt, setPaymentReceipt] = useState('');
   const [hotspotAccess, setHotspotAccess] = useState<MpesaPaymentStatus['hotspotAccess']>(null);
@@ -180,7 +181,6 @@ export function CustomerBillingView({
     }
 
     setMessage('');
-    setPhoneEntryOpen(false);
     setPaymentPromptOpen(true);
     setPaymentState('starting');
     setPaymentReference('');
@@ -213,12 +213,12 @@ export function CustomerBillingView({
           setPaymentState('failed');
           setMessage('The M-Pesa request was not completed. You can try again.');
         } else if (attempts >= 80) {
-          setMessage('Still waiting for M-Pesa confirmation. Check your phone, or enter the payment reference below.');
+          setMessage('We have not received payment confirmation yet. If you approved the M-Pesa prompt, tap “Check payment status”. Do not pay again while this reference is pending.');
           setPaymentState('idle');
         }
       } catch {
         if (active && attempts >= 80) {
-          setMessage('Payment status is delayed. Check your phone and enter the M-Pesa code below after paying.');
+          setMessage('Payment status is delayed. If you approved the M-Pesa prompt, tap “Check payment status”. Do not pay again while this reference is pending.');
           setPaymentState('idle');
         }
       }
@@ -359,20 +359,19 @@ export function CustomerBillingView({
     setReconnectMessage('Checking this number and device…');
     try {
       const result = await onReconnectAccount(account.trim(), getHotspotClientContext());
-      if (result.status !== 'completed' || !result.hotspotAccess) {
-        setReconnectMessage('No completed purchase for this number was found on this device. Use your payment reference or reopen the Wi-Fi portal on the device used to pay.');
-        return;
-      }
       const plan = plans.find((item) => item.name === result.planName);
       if (!plan) {
-        setReconnectMessage('Purchase found, but package details are unavailable. Use the payment reference and contact support.');
+        setReconnectMessage(result.status === 'processing'
+          ? `Payment ${result.receiptCode} is still processing. Do not pay again; check the M-Pesa prompt or use the reference below.`
+          : 'Purchase found, but package details are unavailable. Use the payment reference and contact support.');
         return;
       }
       setSelectedPlanId(plan.id);
       setPaymentReference(result.receiptCode);
       setPaymentReceipt(result.mpesaReceipt ?? '');
       setHotspotAccess(result.hotspotAccess);
-      setPaymentState('completed');
+      setPhone(account.trim());
+      setPaymentState(result.status === 'completed' ? 'completed' : 'processing');
       setPaymentPromptOpen(true);
       setPhoneEntryOpen(false);
       setReconnectMessage('');
@@ -423,6 +422,31 @@ export function CustomerBillingView({
       setMessage('');
     } catch (error) {
       setCodeMessage(error instanceof Error ? error.message : 'Could not retrieve this payment. Try again.');
+    }
+  };
+
+  const checkPaymentNow = async () => {
+    if (!paymentReference || paymentCheckBusy) return;
+    setPaymentCheckBusy(true);
+    setMessage('Checking M-Pesa confirmation…');
+    try {
+      const result = await onGetPaymentStatus(paymentReference);
+      if (result.status === 'completed') {
+        setPaymentReceipt(result.mpesaReceipt ?? '');
+        setHotspotAccess(result.hotspotAccess);
+        setPaymentState('completed');
+        setMessage('Payment confirmed. Preparing your Wi-Fi connection…');
+      } else if (result.status === 'failed') {
+        setPaymentState('failed');
+        setMessage('M-Pesa reports this request was not completed. Check your M-Pesa message before starting another payment.');
+      } else {
+        setPaymentState('processing');
+        setMessage('M-Pesa has not confirmed this request yet. Approve the prompt on your phone, then check again. Do not pay again while this reference is pending.');
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not check payment yet. Please try again.');
+    } finally {
+      setPaymentCheckBusy(false);
     }
   };
 
@@ -607,6 +631,16 @@ export function CustomerBillingView({
               </div>
               {paymentReference && <p className="mpesa-service-note">Reference: <strong>{paymentReference}</strong>{paymentReceipt ? ` · M-Pesa code: ${paymentReceipt}` : ''}</p>}
               {message && <p className="hotspot-error" role="status">{message}</p>}
+              {(paymentState === 'processing' || paymentState === 'idle') && paymentReference && (
+                <button
+                  type="button"
+                  className="mpesa-confirm-button"
+                  onClick={() => { void checkPaymentNow(); }}
+                  disabled={paymentCheckBusy}
+                >
+                  {paymentCheckBusy ? 'Checking M-Pesa…' : 'I approved — check payment status'}
+                </button>
+              )}
               {paymentState === 'completed' && (hotspotAccess?.status === 'pending' || hotspotAccess?.status === 'payment_confirmed') && (
                 <p className="mpesa-service-note">Payment is confirmed. The router is preparing your HotSpot account; keep this page open and do not pay again.</p>
               )}
