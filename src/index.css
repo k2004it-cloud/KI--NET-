@@ -889,11 +889,11 @@
   inset: 0;
   background-color: #0a3150;
   background-image:
-    linear-gradient(180deg, rgba(6, 34, 57, 0.1), rgba(5, 37, 61, 0.18)),
-    url("/hotspot-network.svg");
-  background-position: center, center top;
-  background-repeat: repeat, repeat-y;
-  background-size: auto, min(140vw, 1000px) auto;
+    linear-gradient(180deg, rgba(6, 34, 57, 0.08), rgba(5, 37, 61, 0.22)),
+    url("/knet-background.jpg");
+  background-position: center, center;
+  background-repeat: no-repeat, no-repeat;
+  background-size: cover, cover;
   content: "";
 }
 
@@ -2334,11 +2334,11 @@
   inset: 0;
   background-color: #0a3150;
   background-image:
-    linear-gradient(180deg, rgba(5, 33, 54, 0.53), rgba(4, 29, 49, 0.68)),
-    url("/hotspot-network.svg");
-  background-position: center, center top;
-  background-repeat: repeat, repeat-y;
-  background-size: auto, min(140vw, 1000px) auto;
+    linear-gradient(180deg, rgba(5, 33, 54, 0.38), rgba(4, 29, 49, 0.58)),
+    url("/knet-background.jpg");
+  background-position: center, center;
+  background-repeat: no-repeat, no-repeat;
+  background-size: cover, cover;
   content: "";
 }
 
@@ -4627,8 +4627,8 @@
   min-height: 100vh;
   padding: 0 20px 40px;
   background:
-    linear-gradient(145deg, rgba(2, 18, 38, 0.86), rgba(2, 13, 29, 0.94)),
-    url("/hotspot-network.svg") center top / min(1100px, 100%) auto repeat-y,
+    linear-gradient(145deg, rgba(2, 18, 38, 0.62), rgba(2, 13, 29, 0.78)),
+    url("/knet-background.jpg") center / cover no-repeat,
     #020d1d;
   color: #f1f7ff;
 }
