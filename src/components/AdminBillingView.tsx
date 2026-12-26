@@ -33,6 +33,7 @@ import type {
 import type { AdminAccount } from '../lib/adminRepository';
 import type { AdminRouterSummary } from '../lib/billingRepository';
 import { formatKsh } from './KshCurrency';
+import { SystemFooter } from './SystemFooter';
 import { ManagedCustomerAccountsView } from './ManagedCustomerAccountsView';
 import { AdminPackageManagementView } from './AdminPackageManagementView';
 import { AdminAccountManagementPanel } from './AdminAccountManagementPanel';
@@ -706,6 +707,7 @@ export function AdminBillingView({
         </div>
       </div>
       {sidebarOpen && <button className="sidebar-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
+      <SystemFooter />
     </main>
   );
 }

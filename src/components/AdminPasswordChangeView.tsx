@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { StaffRole } from './AdminAccessView';
+import { SystemFooter } from './SystemFooter';
 
 export function AdminPasswordChangeView({ role, onChangePassword, onSignOut }: {
   role: StaffRole;
@@ -31,5 +32,5 @@ export function AdminPasswordChangeView({ role, onChangePassword, onSignOut }: {
     {error && <p className="admin-access-error" role="alert">{error}</p>}
     <button disabled={busy}>{busy ? 'Saving…' : 'Change password'}</button>
     <button type="button" className="admin-access-secondary" onClick={onSignOut}>Sign out</button>
-  </form></main>;
+  </form><SystemFooter /></main>;
 }

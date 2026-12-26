@@ -3,7 +3,7 @@
 @layer base {
   :root {
     color-scheme: dark;
-    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-family: Cambria, Georgia, "Times New Roman", serif;
     color: #f2f0ec;
     background: #10110f;
     font-synthesis: none;
@@ -19,8 +19,10 @@
     --gold-hover: #e7c982;
     --green: #84d4a0;
     --red: #f08a82;
-    --font-display: "Plus Jakarta Sans", Inter, sans-serif;
+    --font-display: Cambria, Georgia, "Times New Roman", serif;
     --font-mono: "JetBrains Mono", Consolas, monospace;
+    --hotspot-card-edge: rgba(202, 164, 95, 0.62);
+    --hotspot-card-glow: rgba(202, 164, 95, 0.1);
   }
 
   * {
@@ -41,7 +43,7 @@
   button,
   input,
   select {
-    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-family: Cambria, Georgia, "Times New Roman", serif;
   }
 
   button,
@@ -76,6 +78,15 @@
 
 .app-shell {
   min-height: 100vh;
+}
+
+.system-footer {
+  width: 100%;
+  padding: 12px 16px;
+  border-top: 1px solid rgba(210, 235, 255, 0.18);
+  color: #a9bfd5;
+  font-size: 12px;
+  text-align: center;
 }
 
 .customer-page {
@@ -875,10 +886,12 @@
 }
 
 .customer-page {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   position: relative;
   isolation: isolate;
   min-height: 100vh;
-  overflow: hidden;
   padding: 5px 16px 18px;
   color: #f4f8ff;
 }
@@ -900,26 +913,96 @@
 .hotspot-header {
   display: flex;
   width: min(100%, 1040px);
-  height: 54px;
+  min-height: 72px;
   align-items: center;
   justify-content: space-between;
+  gap: 14px;
   margin: 0 auto 2px;
+  padding: 8px 4px;
 }
 
 .hotspot-brand {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 11px;
   color: #f4f8ff;
-  font-size: 14px;
-  font-weight: 600;
+  text-decoration: none;
 }
 
-.hotspot-brand {
+.hotspot-brand-mark {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid rgba(255, 200, 61, 0.42);
+  border-radius: 14px;
+  background: rgba(255, 200, 61, 0.09);
+  color: #ffc83d;
+}
+
+.hotspot-brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.hotspot-brand-copy strong {
+  color: #fff;
+  font-size: 23px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.05;
+}
+
+.hotspot-brand-copy small {
+  color: #c6d6e8;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.hotspot-header-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
-  color: #ffc83d;
-  font-size: 19px;
-  font-weight: 800;
-  text-shadow: 0 0 18px rgba(255, 193, 48, 0.35);
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.hotspot-online-status {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: 1px solid rgba(64, 210, 145, 0.36);
+  border-radius: 999px;
+  background: rgba(8, 39, 43, 0.56);
+  color: #c9f5df;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.hotspot-status-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #49dc91;
+  box-shadow: 0 0 10px rgba(73, 220, 145, 0.6);
+}
+
+.hotspot-status-dot.is-offline {
+  background: #ff7777;
+  box-shadow: 0 0 10px rgba(255, 119, 119, 0.5);
+}
+
+.hotspot-online-status.is-offline {
+  border-color: rgba(255, 119, 119, 0.36);
+  background: rgba(52, 18, 24, 0.58);
+  color: #ffd1d1;
 }
 
 .hotspot-main {
@@ -934,24 +1017,51 @@
 .reconnect-card,
 .voucher-inline,
 .hotspot-paybox {
-  border: 1px solid rgba(30, 184, 255, 0.78);
+  border: 1px solid var(--hotspot-card-edge);
   border-radius: 16px;
   background: linear-gradient(135deg, rgba(3, 20, 42, 0.97), rgba(3, 27, 55, 0.94));
-  box-shadow: 0 0 20px rgba(0, 164, 255, 0.14), inset 0 1px rgba(255, 255, 255, 0.06);
+  box-shadow: 0 0 20px var(--hotspot-card-glow), inset 0 1px rgba(255, 255, 255, 0.06);
   backdrop-filter: blur(8px);
 }
 
 .hotspot-intro {
-  width: min(100%, 470px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 132px;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
   align-self: center;
-  padding: 15px 13px 12px;
-  text-align: center;
+  padding: 22px 26px;
+  text-align: left;
+}
+
+.hotspot-intro-copy {
+  min-width: 0;
+}
+
+.hotspot-intro-graphic {
+  display: grid;
+  width: 116px;
+  height: 116px;
+  justify-self: center;
+  place-items: center;
+  border: 1px solid rgba(255, 200, 61, 0.22);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, rgba(255, 200, 61, 0.14), rgba(255, 200, 61, 0.025) 65%, transparent 66%);
+  color: rgba(255, 211, 105, 0.82);
+  box-shadow: 0 0 32px rgba(255, 200, 61, 0.08), inset 0 0 24px rgba(255, 200, 61, 0.04);
+}
+
+.hotspot-intro-graphic span {
+  display: grid;
+  place-items: center;
 }
 
 .hotspot-intro h1 {
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   color: #fff;
-  font-size: clamp(19px, 3vw, 28px);
+  font-size: clamp(28px, 3.8vw, 38px);
   font-weight: 750;
   letter-spacing: 0.01em;
 }
@@ -962,30 +1072,36 @@
 }
 
 .hotspot-intro p {
-  margin: 3px 0;
+  max-width: 680px;
+  margin: 6px 0;
   color: #d3deeb;
-  font-size: 13px;
-  line-height: 1.35;
+  font-size: 15px;
+  line-height: 1.5;
 }
 
-.hotspot-intro .hotspot-safety {
-  color: #ffd25a;
-  font-size: 11px;
+.hotspot-intro .hotspot-intro-lead {
+  margin-top: 0;
+  color: #f3d37b;
+  font-size: 17px;
+  font-weight: 650;
 }
 
 .customer-care {
-  margin-top: 11px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 13px;
   color: #e6f4ff;
   font-size: 12px;
   font-weight: 650;
 }
 
 .customer-care a {
-  display: block;
-  margin-top: 4px;
+  margin-left: 2px;
   color: #ffd047;
-  font-size: 9px;
-  font-weight: 400;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .customer-care a:hover {
@@ -1116,7 +1232,7 @@
   align-items: center;
   gap: 14px;
   padding: 10px 18px;
-  border: 1px solid rgba(30, 184, 255, 0.82);
+  border: 1px solid var(--hotspot-card-edge);
   border-radius: 15px 15px 0 0;
   background: linear-gradient(135deg, rgba(3, 20, 42, 0.98), rgba(3, 27, 55, 0.94));
   color: #ffc533;
@@ -1157,11 +1273,11 @@
   margin: 0;
   padding: 0;
   border: 0;
-  border: 1px solid rgba(30, 184, 255, 0.82);
+  border: 1px solid var(--hotspot-card-edge);
   border-radius: 0 0 16px 16px;
   padding: 18px;
   background: linear-gradient(135deg, rgba(3, 20, 42, 0.97), rgba(3, 27, 55, 0.94));
-  box-shadow: 0 0 20px rgba(0, 164, 255, 0.14);
+  box-shadow: 0 0 20px var(--hotspot-card-glow);
 }
 
 .sr-only {
@@ -1175,33 +1291,95 @@
 }
 
 .hotspot-plan {
+  position: relative;
+  isolation: isolate;
   display: flex;
   min-width: 0;
   min-height: 112px;
+  aspect-ratio: 1.55 / 1;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 12px 8px;
+  padding: 18px 24px;
   overflow: hidden;
-  border: 1px solid rgba(0, 166, 255, 0.74);
-  border-radius: 13px;
-  background: linear-gradient(145deg, rgba(4, 29, 59, 0.95), rgba(2, 14, 31, 0.96));
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.07), 0 4px 12px rgba(0, 9, 20, 0.18);
+  border: 0;
+  background: transparent;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
   cursor: pointer;
   text-align: center;
-  transition: border-color 130ms ease, background 130ms ease, transform 130ms ease;
+  transition: filter 130ms ease, transform 130ms ease;
+}
+
+.hotspot-plan-selected {
+  position: absolute;
+  z-index: 1;
+  top: 13%;
+  right: 20%;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border: 1px solid rgba(255, 224, 139, 0.9);
+  border-radius: 50%;
+  background: #ffd047;
+  color: #152033;
+  opacity: 0;
+  transform: scale(0.8);
+  transition: opacity 130ms ease, transform 130ms ease;
+}
+
+.hotspot-plan-selected.is-visible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.hotspot-plan::before,
+.hotspot-plan::after {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  clip-path: inherit;
+  pointer-events: none;
+  content: "";
+}
+
+.hotspot-plan::before {
+  background: var(--hotspot-card-edge);
+}
+
+.hotspot-plan::after {
+  inset: 2px;
+  background: linear-gradient(145deg, rgba(4, 29, 59, 0.98), rgba(2, 14, 31, 0.98));
 }
 
 .hotspot-plan:hover {
   transform: translateY(-1px);
-  border-color: #61c5ff;
+  filter: drop-shadow(0 4px 10px var(--hotspot-card-glow));
+}
+
+.hotspot-plan:hover::before {
+  background: rgba(229, 194, 127, 0.9);
 }
 
 .hotspot-plan.is-selected {
-  border-color: #ffd047;
-  background: linear-gradient(180deg, rgba(65, 51, 19, 0.94), rgba(10, 23, 39, 0.97));
-  box-shadow: 0 0 18px rgba(255, 194, 43, 0.42), inset 0 0 0 1px rgba(255, 208, 71, 0.58);
+  filter: drop-shadow(0 0 10px rgba(255, 194, 43, 0.36));
+}
+
+.hotspot-plan.is-selected::before {
+  background: #ffd047;
+}
+
+.hotspot-plan.is-selected::after {
+  background: linear-gradient(180deg, rgba(65, 51, 19, 0.98), rgba(10, 23, 39, 0.98));
+}
+
+.hotspot-plan.is-selected .hotspot-plan-name {
+  color: #fff;
+}
+
+.hotspot-plan.is-selected small {
+  color: #f2e7ca;
 }
 
 .hotspot-plan input {
@@ -1212,8 +1390,9 @@
 }
 
 .hotspot-plan:focus-within {
-  outline: 2px solid #68caff;
+  outline: 2px solid #d5b16b;
   outline-offset: 2px;
+  filter: drop-shadow(0 0 4px rgba(213, 177, 107, 0.65));
 }
 
 .hotspot-plan-name {
@@ -1294,10 +1473,10 @@
   justify-items: center;
   gap: 12px;
   padding: 26px;
-  border: 1px solid rgba(38, 194, 255, 0.8);
+  border: 1px solid var(--hotspot-card-edge);
   border-radius: 18px;
   background: linear-gradient(145deg, #071c37, #031124);
-  box-shadow: 0 0 35px rgba(0, 160, 255, 0.24);
+  box-shadow: 0 0 35px var(--hotspot-card-glow);
   color: #f5f8ff;
   text-align: center;
 }
@@ -1992,10 +2171,10 @@
   justify-items: stretch;
   gap: 13px;
   padding: clamp(20px, 5vw, 32px);
-  border: 1px solid rgba(30, 184, 255, 0.82);
+  border: 1px solid var(--hotspot-card-edge);
   border-radius: 17px;
   background: linear-gradient(145deg, rgba(3, 20, 42, 0.98), rgba(3, 27, 55, 0.96));
-  box-shadow: 0 0 25px rgba(0, 164, 255, 0.17);
+  box-shadow: 0 0 25px var(--hotspot-card-glow);
   color: #f5f8ff;
 }
 
@@ -2150,6 +2329,11 @@
   padding: 18px;
 }
 
+.reconnect-card:not(.customer-account-card) {
+  border-color: rgba(202, 164, 95, 0.42);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.13);
+}
+
 .reconnect-card h2 {
   margin: 0 0 5px;
   color: #f5f8fc;
@@ -2161,6 +2345,10 @@
 
 .reconnect-card > button {
   width: 100%;
+  border: 1px solid rgba(202, 164, 95, 0.38);
+  background: rgba(224, 190, 126, 0.1);
+  color: #ead9b5;
+  font-size: 13px;
 }
 
 .reconnect-card.code-card {
@@ -2175,6 +2363,8 @@
 
 .reconnect-card.code-card > button {
   background: #3982f2;
+  border-color: rgba(93, 159, 255, 0.6);
+  color: #fff;
 }
 
 .hotspot-error {
@@ -2194,6 +2384,15 @@
   text-align: center;
 }
 
+.customer-page > .system-footer {
+  width: min(100%, 1040px);
+  margin-top: auto;
+}
+
+.hotspot-main > .system-footer {
+  grid-column: 1 / -1;
+}
+
 .reconnect-help {
   margin: -4px 0 4px;
   color: #c3d6e9;
@@ -2202,6 +2401,11 @@
 }
 
 @media (min-width: 760px) {
+  .hotspot-header,
+  .hotspot-main {
+    width: min(100%, 960px);
+  }
+
   .hotspot-main {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2209,12 +2413,23 @@
   }
 
   .hotspot-intro,
+  .customer-announcements,
   .hotspot-receipt,
   .voucher-toggle,
   .voucher-inline,
   .hotspot-purchase,
+  .reconnect-card,
   .hotspot-footer {
     grid-column: 1 / -1;
+  }
+
+  .customer-announcements {
+    width: min(100%, 720px);
+    justify-self: center;
+  }
+
+  .reconnect-card {
+    width: 100%;
   }
 
   .hotspot-intro {
@@ -2232,7 +2447,7 @@
   }
 
   .hotspot-header {
-    width: min(100%, 1040px);
+    width: min(100%, 960px);
   }
 }
 
@@ -2251,11 +2466,11 @@
   }
 
   .hotspot-plan {
-    min-height: 68px;
+    min-height: 88px;
   }
 
   .hotspot-plan-name {
-    font-size: 7px;
+    font-size: 10px;
   }
 
   .hotspot-phone-row {
@@ -2308,6 +2523,24 @@
 
   .hotspot-plan small {
     font-size: 9px;
+  }
+
+  .reconnect-card h2 {
+    font-size: 16px;
+  }
+
+  .reconnect-card label {
+    font-size: 11px;
+  }
+
+  .reconnect-card input {
+    height: 42px;
+    font-size: 14px;
+  }
+
+  .reconnect-card > button {
+    min-height: 44px;
+    font-size: 14px;
   }
 
   .hotspot-phone-row {
@@ -2501,6 +2734,10 @@
   background:
     radial-gradient(ellipse at 68% 30%, rgba(3, 83, 161, 0.22), transparent 37rem),
     #020d1d;
+}
+
+.admin-console > .system-footer {
+  grid-column: 1 / -1;
 }
 
 .admin-sidebar {
@@ -4624,6 +4861,8 @@
 }
 
 .admin-access-page {
+  display: flex;
+  flex-direction: column;
   min-height: 100vh;
   padding: 0 20px 40px;
   background:
@@ -4631,6 +4870,10 @@
     url("/knet-background.jpg") center / cover no-repeat,
     #020d1d;
   color: #f1f7ff;
+}
+
+.admin-access-page > .system-footer {
+  margin-top: auto;
 }
 
 .admin-access-header {
@@ -5101,8 +5344,9 @@
   }
 
   .hotspot-header {
-    justify-content: flex-start;
-    height: 50px;
+    justify-content: space-between;
+    min-height: 64px;
+    height: auto;
   }
 
   .hotspot-main {
@@ -5188,9 +5432,8 @@
 /* Give the customer portal and staff console a balanced desktop layout. */
 @media (min-width: 1100px) {
   .hotspot-header,
-  .hotspot-main,
-  .hotspot-footer {
-    width: min(100%, 1280px);
+  .hotspot-main {
+    width: min(100%, 960px);
   }
 
   .hotspot-main {
@@ -5200,12 +5443,14 @@
   }
 
   .hotspot-intro {
-    grid-column: span 5;
+    grid-column: 1 / -1;
     width: 100%;
-    min-height: 100%;
-    align-self: stretch;
-    display: flex;
-    flex-direction: column;
+    min-height: 0;
+    align-self: center;
+    justify-self: center;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 132px;
+    align-items: center;
     justify-content: center;
     padding: 28px;
     text-align: left;
@@ -5220,27 +5465,14 @@
     line-height: 1.55;
   }
 
-  .hotspot-intro .hotspot-safety {
-    font-size: 12px;
-  }
-
   .customer-care {
     margin-top: 18px;
     font-size: 14px;
   }
 
   .customer-care a {
-    display: inline;
     margin-left: 8px;
     font-size: 13px;
-  }
-
-  .customer-account-card {
-    grid-column: span 7;
-    align-self: stretch;
-    align-content: center;
-    gap: 11px;
-    padding: 24px 28px;
   }
 
   .customer-account-card h2,
@@ -5306,7 +5538,7 @@
   }
 
   .hotspot-plans {
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 16px;
     padding: 22px;
   }
@@ -5329,9 +5561,23 @@
     font-size: 12px;
   }
 
+  .customer-account-card,
   .reconnect-card:not(.customer-account-card) {
-    grid-column: span 6;
+    grid-column: 1 / -1;
+    width: 100%;
+    justify-self: center;
     align-self: stretch;
+    gap: 11px;
+    padding: 24px 28px;
+  }
+
+  .customer-announcements {
+    grid-column: 1 / -1;
+    width: min(100%, 720px);
+    justify-self: center;
+  }
+
+  .reconnect-card:not(.customer-account-card) {
     gap: 11px;
     padding: 22px 26px;
   }
@@ -5454,7 +5700,6 @@
   }
 
   .hotspot-intro,
-  .customer-account-card,
   .hotspot-purchase,
   .reconnect-card,
   .voucher-toggle,
@@ -5465,7 +5710,102 @@
   }
 
   .hotspot-intro {
+    position: relative;
+    display: block;
+    overflow: hidden;
     padding: 20px 16px;
+    text-align: center;
+  }
+
+  .hotspot-intro-copy {
+    position: relative;
+    z-index: 1;
+  }
+
+  .hotspot-intro h1 {
+    font-size: clamp(26px, 7vw, 32px);
+  }
+
+  .hotspot-intro p {
+    font-size: 14px;
+  }
+
+  .hotspot-intro .hotspot-intro-lead {
+    font-size: 16px;
+  }
+
+  .hotspot-intro-graphic {
+    position: absolute;
+    top: 8px;
+    right: 12px;
+    width: 90px;
+    height: 90px;
+    opacity: 0.17;
+  }
+
+  .hotspot-intro-graphic svg {
+    width: 64px;
+    height: 64px;
+  }
+
+  .customer-care {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .hotspot-brand-mark {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+  }
+
+  .hotspot-brand-copy strong {
+    font-size: 19px;
+  }
+
+  .hotspot-brand-copy small {
+    font-size: 10px;
+  }
+
+  .hotspot-online-status {
+    min-height: 28px;
+    gap: 6px;
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+
+  .hotspot-header-meta {
+    gap: 6px;
+  }
+}
+
+@media (max-width: 380px) {
+  .hotspot-header {
+    gap: 7px;
+  }
+
+  .hotspot-brand {
+    gap: 8px;
+  }
+
+  .hotspot-brand-copy small {
+    font-size: 9px;
+  }
+
+  .hotspot-header-meta {
+    gap: 4px;
+  }
+
+  .hotspot-online-status {
+    gap: 5px;
+    padding-right: 6px;
+    padding-left: 6px;
+    font-size: 10px;
+  }
+
+  .hotspot-header-meta .checkout-step-count {
+    padding: 5px 6px;
+    font-size: 10px;
   }
 
   .hotspot-section-heading {
@@ -5493,7 +5833,7 @@
 
 @media (max-width: 380px) {
   .hotspot-plans {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

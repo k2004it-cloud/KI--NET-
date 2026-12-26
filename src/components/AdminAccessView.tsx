@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { SystemFooter } from './SystemFooter';
 
 export type StaffRole = 'admin' | 'superadmin';
 
@@ -43,6 +44,7 @@ export function AdminAccessView({ role, onSignIn }: AdminAccessViewProps) {
         {error && <p className="admin-access-error" role="alert">{error}</p>}
         <button disabled={busy}>{busy ? 'Signing in…' : `Sign in as ${superadmin ? 'superadmin' : 'admin'}`}</button>
       </form>
+      <SystemFooter />
     </main>
   );
 }

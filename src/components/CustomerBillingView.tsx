@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { CheckCircle2, Gift, Megaphone, Wifi } from 'lucide-react';
+import { CheckCircle2, Gift, Megaphone, Network, PhoneCall, Wifi } from 'lucide-react';
 import { KshCurrency } from './KshCurrency';
+import { SystemFooter } from './SystemFooter';
 import { createRouterOsChapResponse, getRouterOsChapBytes } from '../lib/mikrotikChap';
 import type {
   CustomerReceipt,
@@ -154,9 +155,6 @@ export function CustomerBillingView({
   const [customerLoginName, setCustomerLoginName] = useState('');
   const [customerLoginPassword, setCustomerLoginPassword] = useState('');
   const [customerLoginMessage, setCustomerLoginMessage] = useState('');
-  const [hotspotUsername, setHotspotUsername] = useState('');
-  const [hotspotPassword, setHotspotPassword] = useState('');
-  const [hotspotLoginMessage, setHotspotLoginMessage] = useState('');
   const [phoneEntryOpen, setPhoneEntryOpen] = useState(false);
   const [paymentPromptOpen, setPaymentPromptOpen] = useState(false);
   const [paymentState, setPaymentState] = useState<'idle' | 'starting' | 'processing' | 'completed' | 'failed'>('idle');
@@ -170,6 +168,7 @@ export function CustomerBillingView({
   const [connectionDetails, setConnectionDetails] = useState<MpesaPaymentStatus | null>(null);
   const [connectionNow, setConnectionNow] = useState(Date.now());
   const [connectionRetryCount, setConnectionRetryCount] = useState(0);
+  const [browserOnline, setBrowserOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
   const phoneInputRef = useRef<HTMLInputElement>(null);
   const routerLoginSubmitted = useRef<string | null>(null);
   const managedWifiLoginSubmitted = useRef<string | null>(null);
@@ -182,6 +181,16 @@ export function CustomerBillingView({
   const selectedPlan = plans.find((plan) => plan.id === selectedPlanId);
   const hotspotLoginHandoff = paymentState === 'completed' ? getHotspotLoginHandoff() : null;
   const routerSessionActive = isHotspotSessionFresh(hotspotAccess);
+
+  useEffect(() => {
+    const updateBrowserOnline = () => setBrowserOnline(navigator.onLine);
+    window.addEventListener('online', updateBrowserOnline);
+    window.addEventListener('offline', updateBrowserOnline);
+    return () => {
+      window.removeEventListener('online', updateBrowserOnline);
+      window.removeEventListener('offline', updateBrowserOnline);
+    };
+  }, []);
 
   const submitPayment = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -487,32 +496,14 @@ export function CustomerBillingView({
     const handoff = getHotspotLoginHandoff();
     if (!handoff) {
       try {
-        const wifi = await onGetManagedWifiCredentials();
-        setHotspotUsername(wifi.username);
-        setHotspotPassword(wifi.password);
-        setCustomerLoginMessage('Your 10 Mbps access is ready. Join K NET Wi-Fi and sign in using the Wi-Fi details below.');
+        await onGetManagedWifiCredentials();
+        setCustomerLoginMessage('Your 10 Mbps access is ready. Join the K NET Wi-Fi network and open its sign-in page to connect.');
       } catch (error) {
         setCustomerLoginMessage(error instanceof Error ? error.message : 'Could not prepare Wi-Fi sign-in.');
       }
     } else {
       setCustomerLoginMessage('Account verified. Connecting this device to K NET Wi-Fi…');
     }
-  };
-
-  const submitHotspotCredentials = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const handoff = getHotspotLoginHandoff();
-    if (!handoff) {
-      setHotspotLoginMessage('Join the K NET Wi-Fi network and open its sign-in page first. The router provides secure CHAP sign-in details there.');
-      return;
-    }
-    setHotspotLoginMessage('Sending your Wi-Fi sign-in to the router…');
-    submitHotspotChapForm(
-      handoff,
-      hotspotUsername.trim(),
-      hotspotPassword,
-      customerUsername ? getManagedConnectedDestination() : getPortalDestination(),
-    );
   };
 
   const continueToHotspotLogin = () => {
@@ -650,6 +641,7 @@ export function CustomerBillingView({
             )}
           </section>
         </main>
+        <SystemFooter />
       </div>
     );
   }
@@ -659,9 +651,16 @@ export function CustomerBillingView({
       <div className="customer-page">
         <header className="hotspot-header">
           <a href="/customer" className="hotspot-brand" aria-label="K NET hotspot">
-            <Wifi size={16} /> K NET
+            <span className="hotspot-brand-mark"><Wifi size={25} aria-hidden="true" /></span>
+            <span className="hotspot-brand-copy"><strong>K-NET</strong><small>Fast, Reliable Internet</small></span>
           </a>
-          <span className="checkout-step-count">{phoneEntryOpen ? 'Step 2 of 3' : 'Step 3 of 3'}</span>
+          <div className="hotspot-header-meta">
+            <span className={`hotspot-online-status${browserOnline ? '' : ' is-offline'}`} role="status" aria-live="polite" title="Based on your browser's network status">
+              <i className={`hotspot-status-dot${browserOnline ? '' : ' is-offline'}`} aria-hidden="true" />
+              {browserOnline ? 'Online' : 'Offline'}
+            </span>
+            <span className="checkout-step-count">{phoneEntryOpen ? 'Step 2 of 3' : 'Step 3 of 3'}</span>
+          </div>
         </header>
         <main className="checkout-page">
           <button
@@ -790,6 +789,7 @@ export function CustomerBillingView({
             </section>
           )}
         </main>
+        <SystemFooter />
       </div>
     );
   }
@@ -798,17 +798,30 @@ export function CustomerBillingView({
     <div className="customer-page">
       <header className="hotspot-header">
         <a href="/customer" className="hotspot-brand" aria-label="K NET hotspot">
-          <Wifi size={16} /> K NET
+          <span className="hotspot-brand-mark"><Wifi size={25} aria-hidden="true" /></span>
+          <span className="hotspot-brand-copy"><strong>K-NET</strong><small>Fast, Reliable Internet</small></span>
         </a>
+        <span className={`hotspot-online-status${browserOnline ? '' : ' is-offline'}`} role="status" aria-live="polite" title="Based on your browser's network status">
+          <i className={`hotspot-status-dot${browserOnline ? '' : ' is-offline'}`} aria-hidden="true" />
+          {browserOnline ? 'Online' : 'Offline'}
+        </span>
       </header>
 
       <main className="hotspot-main">
         <section className="hotspot-intro">
-          <h1>WELCOME TO <span>K NET</span></h1>
-          <p>Reliable internet. Connect your way.</p>
-          <p>Choose a Wi-Fi package and pay with M-Pesa. We will guide you through connecting after payment is confirmed.</p>
-          <p className="hotspot-safety">Never enter your M-Pesa PIN on this page.</p>
-          <div className="customer-care">Customer Care <a href="tel:0720462048">0720462048</a></div>
+          <div className="hotspot-intro-copy">
+            <h1>Welcome to <span>K-NET</span></h1>
+            <p className="hotspot-intro-lead">Fast, reliable internet for your day.</p>
+            <p>Select a package, enter your M-Pesa number, and approve the prompt. We’ll confirm your payment and guide you through connecting.</p>
+            <div className="customer-care">
+              <PhoneCall size={16} aria-hidden="true" />
+              <span>Need help? Call customer support</span>
+              <a href="tel:0720462048">0720462048</a>
+            </div>
+          </div>
+          <div className="hotspot-intro-graphic" aria-hidden="true">
+            <span><Network size={82} strokeWidth={1.2} /></span>
+          </div>
         </section>
 
         {announcements.length > 0 && (
@@ -822,46 +835,6 @@ export function CustomerBillingView({
               </article>
             ))}
           </section>
-        )}
-
-        {customerUsername ? (
-          <section className="reconnect-card customer-account-card" aria-live="polite">
-            <h2>{managedWifiConnected ? `Welcome, ${customerUsername}` : `Connecting ${customerUsername} to K NET Wi-Fi…`}</h2>
-            <p>{managedWifiConnected
-              ? 'Your device is connected. Your managed account includes 10 Mbps Wi-Fi access until an administrator revokes it.'
-              : hasManagedHotspotHandoff
-                ? 'Your account is verified. We’re signing this device into Wi-Fi now; keep this page open.'
-                : 'Your portal account is signed in. Open the K NET captive portal from this Wi-Fi network to connect this device.'}</p>
-            {customerLoginMessage && <p role="status">{customerLoginMessage}</p>}
-            {managedWifiConnected
-              ? <button type="button" onClick={() => window.location.assign(getPortalDestination())}>Continue browsing</button>
-              : <button type="button" onClick={() => { void onCustomerSignOut(); }}>Sign out</button>}
-          </section>
-        ) : (
-          <form className="reconnect-card customer-account-card" onSubmit={submitCustomerLogin}>
-            <h2>Customer Portal Account</h2>
-            <p>Sign in to a K NET portal account created by your network administrator. For Wi-Fi access, use the Wi-Fi username and password form below.</p>
-            <label htmlFor="customer-username">Username</label>
-            <input
-              id="customer-username"
-              type="text"
-              autoComplete="username"
-              value={customerLoginName}
-              onChange={(event) => setCustomerLoginName(event.target.value)}
-              required
-            />
-            <label htmlFor="customer-password">Password</label>
-            <input
-              id="customer-password"
-              type="password"
-              autoComplete="current-password"
-              value={customerLoginPassword}
-              onChange={(event) => setCustomerLoginPassword(event.target.value)}
-              required
-            />
-            {customerLoginMessage && <p className="hotspot-error" role="alert">{customerLoginMessage}</p>}
-            <button type="submit">Sign in</button>
-          </form>
         )}
 
         {receipt && (
@@ -928,7 +901,12 @@ export function CustomerBillingView({
                 <span className="hotspot-plan-name">{plan.name}</span>
                 <strong>Ksh. {plan.priceKsh.toLocaleString('en-KE')}</strong>
                 <small>Valid for {plan.durationLabel}</small>
-                <small>{plan.downlinkMbps} Mbps · {plan.deviceLimit} device{plan.deviceLimit === 1 ? '' : 's'}</small>
+                <span
+                  className={`hotspot-plan-selected${selectedPlanId === plan.id ? ' is-visible' : ''}`}
+                  aria-hidden="true"
+                >
+                  {selectedPlanId === plan.id && <CheckCircle2 size={15} />}
+                </span>
               </label>
             ))}
           </fieldset>
@@ -951,31 +929,6 @@ export function CustomerBillingView({
           <button type="submit">Reconnect</button>
         </form>
 
-        <form className="reconnect-card" onSubmit={submitHotspotCredentials}>
-          <h2>Wi-Fi username and password</h2>
-          <p>Enter the Wi-Fi credentials from your K NET receipt or account. Open this page from the Wi-Fi sign-in portal to connect.</p>
-          <label htmlFor="hotspot-username">Wi-Fi username</label>
-          <input
-            id="hotspot-username"
-            type="text"
-            autoComplete="username"
-            value={hotspotUsername}
-            onChange={(event) => setHotspotUsername(event.target.value)}
-            required
-          />
-          <label htmlFor="hotspot-password">Wi-Fi password</label>
-          <input
-            id="hotspot-password"
-            type="password"
-            autoComplete="current-password"
-            value={hotspotPassword}
-            onChange={(event) => setHotspotPassword(event.target.value)}
-            required
-          />
-          {hotspotLoginMessage && <p className={hotspotLoginMessage.startsWith('Sending') ? 'mpesa-service-note' : 'hotspot-error'} role="status">{hotspotLoginMessage}</p>}
-          <button type="submit">Connect to Wi-Fi</button>
-        </form>
-
         <form className="reconnect-card code-card" onSubmit={submitPaymentCode}>
           <h2>Already paid? Reconnect to Wi-Fi</h2>
           <label htmlFor="payment-code">K NET payment reference</label>
@@ -993,7 +946,46 @@ export function CustomerBillingView({
           <button type="submit">Check payment &amp; connect</button>
         </form>
 
-        <footer className="hotspot-footer">© {new Date().getFullYear()} · K NET Hotspot</footer>
+        {customerUsername ? (
+          <section className="reconnect-card customer-account-card" aria-live="polite">
+            <h2>{managedWifiConnected ? `Welcome, ${customerUsername}` : `Connecting ${customerUsername} to K NET Wi-Fi…`}</h2>
+            <p>{managedWifiConnected
+              ? 'Your device is connected. Your managed account includes 10 Mbps Wi-Fi access until an administrator revokes it.'
+              : hasManagedHotspotHandoff
+                ? 'Your account is verified. We’re signing this device into Wi-Fi now; keep this page open.'
+                : 'Your portal account is signed in. Open the K NET captive portal from this Wi-Fi network to connect this device.'}</p>
+            {customerLoginMessage && <p role="status">{customerLoginMessage}</p>}
+            {managedWifiConnected
+              ? <button type="button" onClick={() => window.location.assign(getPortalDestination())}>Continue browsing</button>
+              : <button type="button" onClick={() => { void onCustomerSignOut(); }}>Sign out</button>}
+          </section>
+        ) : (
+          <form className="reconnect-card customer-account-card" onSubmit={submitCustomerLogin}>
+            <h2>Username and Password</h2>
+            <label htmlFor="customer-username">Username</label>
+            <input
+              id="customer-username"
+              type="text"
+              autoComplete="username"
+              value={customerLoginName}
+              onChange={(event) => setCustomerLoginName(event.target.value)}
+              required
+            />
+            <label htmlFor="customer-password">Password</label>
+            <input
+              id="customer-password"
+              type="password"
+              autoComplete="current-password"
+              value={customerLoginPassword}
+              onChange={(event) => setCustomerLoginPassword(event.target.value)}
+              required
+            />
+            {customerLoginMessage && <p className="hotspot-error" role="alert">{customerLoginMessage}</p>}
+            <button type="submit">Sign in</button>
+          </form>
+        )}
+
+        <SystemFooter />
       </main>
     </div>
   );
