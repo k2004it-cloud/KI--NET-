@@ -2674,8 +2674,8 @@
 .admin-workspace {
   min-width: 0;
   background:
-    linear-gradient(90deg, rgba(2, 15, 34, 0.82), rgba(2, 15, 34, 0.72)),
-    url("/hotspot-network.svg") center top / min(1100px, 100%) auto repeat-y,
+    linear-gradient(90deg, rgba(2, 15, 34, 0.58), rgba(2, 15, 34, 0.62)),
+    url("/knet-background.jpg") center / cover no-repeat,
     #031025;
 }
 
