@@ -14,8 +14,8 @@ import {
   loadAnnouncements,
   loadManagedCustomerAccounts,
   loadPlans,
+  manageManagedCustomerWifi,
   redeemVoucher as redeemVoucherFromSupabase,
-  revokeManagedCustomerWifi,
   savePlan as savePlanToSupabase,
   saveVoucher,
   setAnnouncementPublished as setAnnouncementPublishedInSupabase,
@@ -45,6 +45,7 @@ import type {
   CustomerAnnouncement,
   CustomerReceipt,
   ManagedCustomerAccount,
+  ManagedCustomerAccountAction,
   MpesaTransaction,
   PppoeAccount,
   PppoePackageType,
@@ -543,8 +544,9 @@ export default function App() {
     setManagedCustomerAccounts((current) => [account, ...current]);
   };
 
-  const revokeManagedWifi = async (userId: string) => {
-    await revokeManagedCustomerWifi(userId);
+  const manageManagedWifi = async (userId: string, action: ManagedCustomerAccountAction) => {
+    await manageManagedCustomerWifi(userId, action);
+    setManagedCustomerAccounts(await loadManagedCustomerAccounts());
   };
 
   return (
@@ -573,7 +575,7 @@ export default function App() {
               onRemovePlan={removePlan}
               onCreateVoucher={createVoucher}
               onCreateCustomerAccount={createManagedCustomer}
-              onRevokeManagedWifi={revokeManagedWifi}
+              onManagedAccountAction={manageManagedWifi}
               onLoadPppoeManagement={refreshPppoeManagement}
               onCreatePppoeProfile={createPppoeProfile}
               onUpdatePppoeProfilePrice={updatePppoeProfilePrice}

@@ -122,3 +122,5 @@ npx supabase@latest db push
 ```
 
 The admin overview summarizes revenue from the recent transaction records loaded by the app, provides payment/package/customer lists, and reads verified active HotSpot session and provisioning counts through `get_admin_router_summary()`. The **Announcements** section publishes service notices to the customer portal. Announcements and package changes are sent through Supabase Realtime so open customer pages can update without a reload. Announcement reads are public only for published rows; create, edit, hide, and delete actions require staff access.
+
+Administrators can revoke managed-customer Wi-Fi, restore a revoked account, or permanently delete an account. If Wi-Fi access is still active, deletion queues router revocation and removes the Auth account only after the router confirms access is disabled. If router sync is unavailable, the deletion stays visibly queued until the router can process it.

@@ -1,20 +1,39 @@
 import { useState, type FormEvent } from 'react';
-import type { ManagedCustomerAccount } from '../types/aura';
+import type { ManagedCustomerAccount, ManagedCustomerAccountAction } from '../types/aura';
 
 interface ManagedCustomerAccountsViewProps {
   accounts: ManagedCustomerAccount[];
   canCreate: boolean;
   onCreateAccount: (username: string, password: string) => Promise<void>;
-  onRevokeWifi: (userId: string) => Promise<void>;
+  onAccountAction: (userId: string, action: ManagedCustomerAccountAction) => Promise<void>;
 }
 
-export function ManagedCustomerAccountsView({ accounts, canCreate, onCreateAccount, onRevokeWifi }: ManagedCustomerAccountsViewProps) {
+function accessStatusLabel(account: ManagedCustomerAccount) {
+  if (account.deleteRequested) return 'Deletion queued · waiting for router';
+  switch (account.accessStatus) {
+    case 'payment_confirmed':
+    case 'provisioning':
+      return 'Wi-Fi access syncing';
+    case 'provisioning_failed':
+      return 'Router sync needs attention';
+    case 'activated':
+      return '10 Mbps · active';
+    case 'revocation_pending':
+      return 'Wi-Fi revocation queued';
+    case 'revoked':
+      return 'Wi-Fi access revoked';
+    case 'missing':
+      return 'Wi-Fi record missing';
+  }
+}
+
+export function ManagedCustomerAccountsView({ accounts, canCreate, onCreateAccount, onAccountAction }: ManagedCustomerAccountsViewProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [revoked, setRevoked] = useState<string[]>([]);
+  const [busyAccountId, setBusyAccountId] = useState('');
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -34,13 +53,36 @@ export function ManagedCustomerAccountsView({ accounts, canCreate, onCreateAccou
     }
   };
 
+  const handleAccountAction = async (account: ManagedCustomerAccount, action: ManagedCustomerAccountAction) => {
+    if (action === 'delete' && !window.confirm(
+      `Permanently delete "${account.username}"? If Wi-Fi is not already revoked, deletion waits until the router confirms access is disabled. This cannot be undone.`,
+    )) return;
+
+    setBusyAccountId(account.userId);
+    setMessage('');
+    try {
+      await onAccountAction(account.userId, action);
+      setError(false);
+      setMessage(action === 'revoke'
+        ? `Wi-Fi revocation queued for "${account.username}".`
+        : action === 'restore'
+          ? `Wi-Fi restoration queued for "${account.username}".`
+          : `Deletion requested for "${account.username}". If Wi-Fi access is still active, the account will be removed after the router confirms revocation.`);
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : 'The managed account action could not be completed.');
+      setError(true);
+    } finally {
+      setBusyAccountId('');
+    }
+  };
+
   return (
     <section className="managed-customers-view">
       {canCreate ? <form className="managed-customer-form" onSubmit={submit}>
         <div>
           <span className="managed-customer-eyebrow">CUSTOMER ACCESS</span>
           <h2>Create a managed customer</h2>
-          <p>Managed customers receive 10 Mbps Wi-Fi access with no expiry. An administrator can revoke access below.</p>
+          <p>Managed customers receive 10 Mbps Wi-Fi access with no expiry. Administrators can revoke or restore access below.</p>
         </div>
         <label htmlFor="managed-customer-username">Username</label>
         <input
@@ -66,13 +108,13 @@ export function ManagedCustomerAccountsView({ accounts, canCreate, onCreateAccou
           required
         />
         <small>Give the password to the customer securely. It is not shown again after creation.</small>
-        {message && <p className={error ? 'managed-customer-message is-error' : 'managed-customer-message'} role={error ? 'alert' : 'status'}>{message}</p>}
         <button type="submit" disabled={saving}>{saving ? 'Creating account…' : 'Create customer account'}</button>
       </form> : <section className="managed-customer-form">
         <span className="managed-customer-eyebrow">CUSTOMER ACCESS</span>
         <h2>Managed customer accounts</h2>
         <p>Only an administrator can create username and password customer accounts.</p>
       </section>}
+      {message && <p className={error ? 'managed-customer-message is-error' : 'managed-customer-message'} role={error ? 'alert' : 'status'}>{message}</p>}
 
       <section className="managed-customer-list">
         <div className="panel-heading">
@@ -82,17 +124,38 @@ export function ManagedCustomerAccountsView({ accounts, canCreate, onCreateAccou
           <div className="managed-customer-rows">
             {accounts.map((account) => (
               <div className="managed-customer-row" key={account.userId}>
-                <strong>{account.username}</strong><span>{revoked.includes(account.userId) ? 'Access revocation queued' : '10 Mbps · no expiry'}</span><small>Created {account.createdAt}</small>
-                {canCreate && <button type="button" disabled={revoked.includes(account.userId)} onClick={async () => {
-                  setMessage('');
-                  try {
-                    await onRevokeWifi(account.userId);
-                    setRevoked((current) => [...current, account.userId]);
-                  } catch (reason) {
-                    setMessage(reason instanceof Error ? reason.message : 'Could not revoke Wi-Fi access.');
-                    setError(true);
-                  }
-                }}>Revoke Wi-Fi</button>}
+                <strong>{account.username}</strong>
+                <span className={`managed-customer-status is-${account.deleteRequested || account.accessStatus === 'revocation_pending' || account.accessStatus === 'provisioning_failed' ? 'pending' : account.accessStatus === 'revoked' || account.accessStatus === 'missing' ? 'inactive' : 'active'}`}>
+                  {accessStatusLabel(account)}
+                </span>
+                <small>Created {account.createdAt}</small>
+                {canCreate && <div className="managed-customer-actions">
+                  {!account.deleteRequested && (account.accessStatus === 'revocation_pending' || account.accessStatus === 'revoked' ? (
+                    <button
+                      type="button"
+                      disabled={busyAccountId === account.userId}
+                      onClick={() => { void handleAccountAction(account, 'restore'); }}
+                    >
+                      {busyAccountId === account.userId ? 'Working…' : 'Restore Wi-Fi'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyAccountId === account.userId || account.accessStatus === 'missing'}
+                      onClick={() => { void handleAccountAction(account, 'revoke'); }}
+                    >
+                      {busyAccountId === account.userId ? 'Working…' : 'Revoke Wi-Fi'}
+                    </button>
+                  ))}
+                  {!account.deleteRequested && <button
+                    type="button"
+                    className="is-danger"
+                    disabled={busyAccountId === account.userId || account.accessStatus === 'missing'}
+                    onClick={() => { void handleAccountAction(account, 'delete'); }}
+                  >
+                    {busyAccountId === account.userId ? 'Working…' : 'Delete account'}
+                  </button>}
+                </div>}
               </div>
             ))}
           </div>

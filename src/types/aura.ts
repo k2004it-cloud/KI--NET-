@@ -50,7 +50,19 @@ export interface ManagedCustomerAccount {
   userId: string;
   username: string;
   createdAt: string;
+  accessStatus: ManagedCustomerAccessStatus;
+  deleteRequested: boolean;
 }
+
+export type ManagedCustomerAccessStatus =
+  | 'payment_confirmed'
+  | 'provisioning'
+  | 'provisioning_failed'
+  | 'activated'
+  | 'revocation_pending'
+  | 'revoked'
+  | 'missing';
+export type ManagedCustomerAccountAction = 'revoke' | 'restore' | 'delete';
 
 export type PppoeSyncStatus = 'pending' | 'provisioning' | 'provisioning_failed' | 'synced';
 export type PppoePackageType = 'monthly' | 'unlimited';

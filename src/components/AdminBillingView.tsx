@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import type {
   ManagedCustomerAccount,
+  ManagedCustomerAccountAction,
   CustomerAnnouncement,
   MpesaTransaction,
   VoucherCodeRecord,
@@ -64,7 +65,7 @@ interface AdminBillingViewProps {
   onRemovePlan: (planId: string) => Promise<void>;
   onCreateVoucher: (voucher: VoucherCodeRecord) => Promise<void>;
   onCreateCustomerAccount: (username: string, password: string) => Promise<void>;
-  onRevokeManagedWifi: (userId: string) => Promise<void>;
+  onManagedAccountAction: (userId: string, action: ManagedCustomerAccountAction) => Promise<void>;
   onLoadPppoeManagement: () => Promise<unknown>;
   onCreatePppoeProfile: (name: string, uploadMbps: number, downloadMbps: number, packageType: PppoePackageType, monthlyPriceKsh: number | null) => Promise<PppoeProfile>;
   onUpdatePppoeProfilePrice: (profileId: string, monthlyPriceKsh: number) => Promise<PppoeProfile>;
@@ -187,7 +188,7 @@ export function AdminBillingView({
   onRemovePlan,
   onCreateVoucher,
   onCreateCustomerAccount,
-  onRevokeManagedWifi,
+  onManagedAccountAction,
   onLoadPppoeManagement,
   onCreatePppoeProfile,
   onUpdatePppoeProfilePrice,
@@ -694,7 +695,7 @@ export function AdminBillingView({
             accounts={managedCustomerAccounts}
             canCreate={canCreateCustomerAccounts}
             onCreateAccount={onCreateCustomerAccount}
-            onRevokeWifi={onRevokeManagedWifi}
+            onAccountAction={onManagedAccountAction}
           />}
 
           {showCustomerList && <section className="dashboard-panel customer-list-panel">

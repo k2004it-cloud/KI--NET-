@@ -37,12 +37,49 @@ Deno.serve(async (request: Request) => {
   if (action === 'revoke-ready') {
     const activationId = url.searchParams.get('activation_id') ?? '';
     if (!/^[0-9a-f-]{36}$/i.test(activationId)) return reply('INVALID_ACTIVATION', 400);
+    const { data: access, error: accessError } = await service.from('managed_hotspot_access')
+      .select('user_id,status,delete_requested')
+      .eq('id', activationId)
+      .maybeSingle();
+    if (accessError) return reply('SYNC_ERROR', 503);
+    if (!access) return reply('NOT_FOUND', 404);
+    if (access.delete_requested && ['revocation_pending', 'revoked'].includes(access.status)) {
+      const { error: deleteError } = await service.auth.admin.deleteUser(access.user_id);
+      if (deleteError) {
+        console.error('Could not finish managed customer deletion after router revocation.', deleteError.message);
+        return reply('DELETE_PENDING', 503);
+      }
+      return reply('OK');
+    }
+    if (access.status === 'revoked') return reply('OK');
+    if (access.status !== 'revocation_pending') return reply('NOT_FOUND', 404);
+
     const { data, error } = await service.from('managed_hotspot_access')
-      .update({ status: 'revoked', updated_at: new Date().toISOString() })
-      .eq('id', activationId).eq('status', 'revocation_pending').select('id').maybeSingle();
+      .update({
+        status: 'revoked',
+        session_active: false,
+        active_mac: null,
+        active_ip: null,
+        session_checked_at: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', activationId).eq('status', 'revocation_pending').eq('delete_requested', false)
+      .select('id').maybeSingle();
     if (error) return reply('SYNC_ERROR', 503);
     if (data) return reply('OK');
-    const { data: existing } = await service.from('managed_hotspot_access').select('status').eq('id', activationId).maybeSingle();
+    const { data: existing, error: existingError } = await service.from('managed_hotspot_access')
+      .select('user_id,status,delete_requested')
+      .eq('id', activationId)
+      .maybeSingle();
+    if (existingError) return reply('SYNC_ERROR', 503);
+    if (existing?.delete_requested && ['revocation_pending', 'revoked'].includes(existing.status)) {
+      const { error: deleteError } = await service.auth.admin.deleteUser(existing.user_id);
+      if (deleteError) {
+        console.error('Could not finish managed customer deletion after router revocation.', deleteError.message);
+        return reply('DELETE_PENDING', 503);
+      }
+      return reply('OK');
+    }
     return existing?.status === 'revoked' ? reply('OK') : reply('NOT_FOUND', 404);
   }
 

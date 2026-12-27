@@ -1,4 +1,12 @@
-import type { CustomerAnnouncement, CustomerReceipt, ManagedCustomerAccount, MpesaTransaction, VoucherCodeRecord, WifiTierPlan } from '../types/aura';
+import type {
+  CustomerAnnouncement,
+  CustomerReceipt,
+  ManagedCustomerAccount,
+  ManagedCustomerAccountAction,
+  MpesaTransaction,
+  VoucherCodeRecord,
+  WifiTierPlan,
+} from '../types/aura';
 import { supabase } from './supabase';
 
 interface PlanRow {
@@ -247,17 +255,25 @@ export async function saveVoucher(voucher: VoucherCodeRecord) {
 
 export async function loadManagedCustomerAccounts(): Promise<ManagedCustomerAccount[]> {
   if (!supabase) throw new Error('Supabase is not configured.');
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('user_id,username,created_at')
-    .eq('role', 'customer')
-    .eq('account_type', 'managed')
-    .order('created_at', { ascending: false });
+  const { data, error } = await supabase.functions.invoke('revoke-managed-hotspot', {
+    body: { action: 'list' },
+  });
   if (error) throw error;
-  return (data as { user_id: string; username: string; created_at: string }[]).map((row) => ({
+  if (data?.error) throw new Error(String(data.error));
+  const accounts = data?.accounts as {
+    user_id: string;
+    username: string;
+    created_at: string;
+    access_status: ManagedCustomerAccount['accessStatus'];
+    delete_requested: boolean;
+  }[] | undefined;
+  if (!accounts) throw new Error('Managed customer accounts could not be loaded.');
+  return accounts.map((row) => ({
     userId: row.user_id,
     username: row.username,
     createdAt: localTimestamp(row.created_at),
+    accessStatus: row.access_status,
+    deleteRequested: row.delete_requested,
   }));
 }
 
@@ -271,12 +287,16 @@ export async function createManagedCustomerAccount(username: string, password: s
     userId: data.user_id,
     username: data.username,
     createdAt: localTimestamp(data.created_at),
+    accessStatus: 'payment_confirmed',
+    deleteRequested: false,
   };
 }
 
-export async function revokeManagedCustomerWifi(userId: string): Promise<void> {
+export async function manageManagedCustomerWifi(userId: string, action: ManagedCustomerAccountAction): Promise<void> {
   if (!supabase) throw new Error('Supabase is not configured.');
-  const { data, error } = await supabase.functions.invoke('revoke-managed-hotspot', { body: { userId } });
+  const { data, error } = await supabase.functions.invoke('revoke-managed-hotspot', {
+    body: { action, userId },
+  });
   if (error) throw error;
   if (data?.error) throw new Error(data.error);
 }

@@ -4848,10 +4848,50 @@
   font-size: 10px;
 }
 
+.managed-customer-row .managed-customer-status.is-pending {
+  background: rgba(255, 190, 56, 0.13);
+  color: #ffd47e;
+}
+
+.managed-customer-row .managed-customer-status.is-inactive {
+  background: rgba(170, 186, 202, 0.12);
+  color: #b7c5d3;
+}
+
 .managed-customer-row small {
   grid-column: 1 / -1;
   color: #91a9c0;
   font-size: 10px;
+}
+
+.managed-customer-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.managed-customer-actions button {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid rgba(121, 190, 239, 0.4);
+  border-radius: 6px;
+  background: rgba(30, 59, 89, 0.8);
+  color: #d9e7f5;
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.managed-customer-actions button.is-danger {
+  border-color: rgba(255, 130, 120, 0.45);
+  background: rgba(116, 35, 40, 0.3);
+  color: #ffaaa0;
+}
+
+.managed-customer-actions button:disabled {
+  cursor: wait;
+  opacity: 0.6;
 }
 
 .managed-customer-empty {
