@@ -5852,3 +5852,643 @@
     white-space: nowrap;
   }
 }
+
+.pppoe-admin-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.pppoe-admin-message {
+  margin: 0;
+  padding: 11px 14px;
+  border: 1px solid rgba(71, 204, 139, 0.32);
+  border-radius: 9px;
+  background: rgba(15, 65, 50, 0.5);
+  color: #b7f1cf;
+  font-size: 13px;
+}
+
+.pppoe-admin-message.is-error {
+  border-color: rgba(255, 116, 116, 0.42);
+  background: rgba(70, 28, 33, 0.55);
+  color: #ffc2bd;
+}
+
+.pppoe-admin-info {
+  margin: 0;
+  padding: 11px 14px;
+  border: 1px solid rgba(255, 200, 61, 0.3);
+  border-radius: 9px;
+  background: rgba(68, 51, 12, 0.25);
+  color: #f0dda0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.pppoe-forms-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+
+.pppoe-form,
+.pppoe-profiles-panel,
+.pppoe-accounts-panel,
+.pppoe-issued-credentials {
+  min-width: 0;
+  padding: 20px;
+}
+
+.pppoe-form {
+  display: grid;
+  gap: 10px;
+}
+
+.pppoe-form .panel-heading {
+  margin-bottom: 4px;
+}
+
+.pppoe-form .panel-heading > svg {
+  flex: 0 0 auto;
+  color: #ffd047;
+}
+
+.pppoe-form label {
+  color: #d9e7f5;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.pppoe-form input,
+.pppoe-form select,
+.pppoe-account-actions input,
+.pppoe-account-actions select {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid rgba(78, 143, 192, 0.58);
+  border-radius: 7px;
+  background: #081d34;
+  color: #f4f8ff;
+  font-size: 12px;
+}
+
+.pppoe-form input:disabled,
+.pppoe-form select:disabled {
+  opacity: 0.62;
+}
+
+.pppoe-form > small {
+  color: #91a9c0;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.pppoe-form > .quick-action-button {
+  justify-content: center;
+  min-height: 40px;
+  margin-top: 3px;
+}
+
+.pppoe-speed-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pppoe-speed-fields label {
+  display: grid;
+  gap: 7px;
+}
+
+.pppoe-issued-credentials {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-color: rgba(71, 204, 139, 0.42);
+}
+
+.pppoe-issued-credentials > div {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: #dff3e8;
+  font-size: 13px;
+}
+
+.pppoe-issued-credentials > div > strong {
+  color: #b7f1cf;
+}
+
+.pppoe-issued-credentials small {
+  color: #a9bfd5;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.pppoe-issued-credentials .quick-action-button {
+  flex: 0 0 auto;
+}
+
+.pppoe-profile-list,
+.pppoe-account-list {
+  display: grid;
+  gap: 8px;
+}
+
+.pppoe-profile-row,
+.pppoe-account-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 12px;
+  border: 1px solid rgba(33, 118, 184, 0.35);
+  border-radius: 9px;
+  background: rgba(2, 22, 42, 0.72);
+}
+
+.pppoe-profile-row > div,
+.pppoe-account-summary {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.pppoe-profile-row strong,
+.pppoe-account-summary > strong {
+  overflow-wrap: anywhere;
+  color: #f1f7ff;
+  font-size: 13px;
+}
+
+.pppoe-profile-row small,
+.pppoe-account-summary small,
+.pppoe-account-summary > span {
+  color: #a9bfd5;
+  font-size: 11px;
+}
+
+.pppoe-account-summary b {
+  color: #ffd047;
+  font-family: var(--font-mono);
+}
+
+.pppoe-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 25px;
+  padding: 4px 8px;
+  border: 1px solid rgba(100, 172, 224, 0.36);
+  border-radius: 999px;
+  color: #c9ddf1;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.pppoe-status.is-active {
+  border-color: rgba(71, 204, 139, 0.4);
+  background: rgba(15, 65, 50, 0.4);
+  color: #b7f1cf;
+}
+
+.pppoe-status.is-pending {
+  border-color: rgba(255, 208, 71, 0.38);
+  background: rgba(76, 57, 14, 0.35);
+  color: #ffe294;
+}
+
+.pppoe-status.is-error,
+.pppoe-status.is-suspended {
+  border-color: rgba(255, 116, 116, 0.36);
+  background: rgba(70, 28, 33, 0.35);
+  color: #ffc2bd;
+}
+
+.pppoe-row-error {
+  grid-column: 1 / -1;
+  color: #ffaaa0 !important;
+}
+
+.pppoe-account-actions {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.pppoe-account-actions > button {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid rgba(78, 143, 192, 0.44);
+  border-radius: 7px;
+  background: rgba(6, 36, 64, 0.82);
+  color: #dcecff;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.pppoe-account-actions > button:hover:not(:disabled) {
+  border-color: #ffd047;
+  color: #ffe18a;
+}
+
+.pppoe-account-actions > button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.pppoe-account-actions > input,
+.pppoe-account-actions > select {
+  max-width: 230px;
+}
+
+.pppoe-price-editor {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 7px;
+}
+
+.pppoe-price-editor label {
+  flex-basis: 100%;
+  color: #a9bfd5;
+  font-size: 10px;
+}
+
+.pppoe-price-editor input {
+  width: min(100%, 180px);
+  min-height: 34px;
+  padding: 0 9px;
+  border: 1px solid rgba(78, 143, 192, 0.58);
+  border-radius: 7px;
+  background: #081d34;
+  color: #f4f8ff;
+  font-size: 12px;
+}
+
+.pppoe-price-editor button {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid rgba(78, 143, 192, 0.44);
+  border-radius: 7px;
+  background: rgba(6, 36, 64, 0.82);
+  color: #dcecff;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.pppoe-price-editor button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.pppoe-renewal-status {
+  display: grid;
+  gap: 8px;
+}
+
+.pppoe-renewal-status > button {
+  min-height: 42px;
+  border: 1px solid rgba(202, 164, 95, 0.38);
+  border-radius: 5px;
+  background: linear-gradient(180deg, #ffdb59, #efa900);
+  color: #101725;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.pppoe-renewal-status > button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.pppoe-renewal-status > strong {
+  color: #ffe294;
+}
+
+.tv-device-payment-card {
+  gap: 12px;
+}
+
+.tv-device-payment-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  color: #ffd047;
+}
+
+.tv-device-payment-heading > div {
+  display: grid;
+  gap: 5px;
+}
+
+.tv-device-payment-heading h2 {
+  margin: 0;
+  text-align: left;
+}
+
+.tv-device-payment-heading p {
+  margin: 0;
+  color: #c3d6e9;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tv-device-payment-form {
+  display: grid;
+  gap: 9px;
+}
+
+.tv-device-payment-form small {
+  color: #9ab0c7;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.tv-device-payment-form label span {
+  color: #9ab0c7;
+  font-weight: 400;
+}
+
+.tv-device-form-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.tv-device-form-actions button {
+  min-height: 42px;
+  flex: 1;
+  border: 1px solid rgba(202, 164, 95, 0.48);
+  border-radius: 5px;
+  background: linear-gradient(180deg, #ffdb59, #efa900);
+  color: #101725;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.tv-device-form-actions .checkout-back-button {
+  background: transparent;
+  color: #d8eaff;
+}
+
+.tv-device-form-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.tv-device-package-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 9px;
+}
+
+.tv-device-package-card {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  padding: 13px 12px;
+  border: 1px solid rgba(87, 156, 207, 0.42);
+  border-radius: 10px;
+  background: linear-gradient(145deg, rgba(17, 47, 76, 0.96), rgba(7, 29, 52, 0.96));
+  color: #f5f8ff;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 130ms ease, transform 130ms ease, background 130ms ease;
+}
+
+.tv-device-package-card:hover,
+.tv-device-package-card:focus-visible {
+  border-color: #ffd047;
+  background: linear-gradient(145deg, rgba(31, 69, 103, 0.98), rgba(7, 29, 52, 0.98));
+  transform: translateY(-2px);
+}
+
+.tv-device-package-card strong {
+  font-size: 14px;
+}
+
+.tv-device-package-card > span {
+  color: #ffd047;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.tv-device-package-card small {
+  color: #c3d6e9;
+  font-size: 11px;
+}
+
+.tv-device-package-card b {
+  margin-top: 5px;
+  color: #8bcfff;
+  font-size: 11px;
+}
+
+.tv-device-no-packages {
+  margin: 0;
+  color: #c3d6e9;
+  font-size: 12px;
+}
+
+.tv-device-modal-overlay {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.tv-device-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: rgba(1, 10, 20, 0.78);
+  cursor: default;
+}
+
+.tv-device-modal {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 15px;
+  width: min(100%, 480px);
+  max-height: min(90vh, 760px);
+  overflow-y: auto;
+  padding: 24px;
+  border: 1px solid rgba(121, 190, 239, 0.45);
+  border-radius: 17px;
+  background: linear-gradient(145deg, rgba(3, 20, 42, 0.99), rgba(3, 27, 55, 0.99));
+  box-shadow: 0 20px 70px rgba(0, 0, 0, 0.55), 0 0 30px var(--hotspot-card-glow);
+  color: #f5f8ff;
+}
+
+.tv-device-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #ffd047;
+}
+
+.tv-device-modal-title > div {
+  display: grid;
+  gap: 4px;
+}
+
+.tv-device-modal-title h2 {
+  margin: 0;
+  color: #f5f8ff;
+  font-size: 22px;
+  text-align: left;
+}
+
+.tv-device-modal-close {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid rgba(205, 224, 242, 0.28);
+  border-radius: 50%;
+  background: rgba(30, 59, 89, 0.8);
+  color: #f5f8ff;
+  cursor: pointer;
+  font-size: 24px;
+  line-height: 1;
+}
+
+.tv-device-plan-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 14px;
+  border: 1px solid rgba(91, 167, 226, 0.35);
+  border-radius: 10px;
+  background: rgba(20, 49, 80, 0.58);
+  color: #dcecff;
+  font-size: 12px;
+}
+
+.tv-device-plan-summary strong {
+  flex: 0 0 auto;
+  color: #ffd047;
+  font-size: 18px;
+}
+
+.tv-device-payment-form label {
+  color: #e5f0fb;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.tv-device-payment-form input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid rgba(121, 190, 239, 0.62);
+  border-radius: 8px;
+  background: rgba(30, 59, 89, 0.8);
+  color: #fff;
+  font-size: 14px;
+}
+
+.tv-device-payment-form input:focus {
+  border-color: #54baff;
+  outline: 2px solid rgba(84, 186, 255, 0.2);
+}
+
+.tv-device-payment-form input::placeholder {
+  color: #b2bfcc;
+}
+
+@media (max-width: 600px) {
+  .tv-device-payment-heading p {
+    font-size: 11px;
+  }
+
+  .tv-device-modal {
+    gap: 12px;
+    max-height: 92vh;
+    padding: 21px 17px;
+  }
+
+  .tv-device-modal-title h2 {
+    font-size: 20px;
+  }
+
+  .tv-device-plan-summary {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+.pppoe-renewal-status > p,
+.pppoe-renewal-status > small {
+  margin: 0;
+  color: #c3d6e9;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.pppoe-renewal-status > small b {
+  color: #ffe294;
+  font-family: var(--font-mono);
+}
+
+@media (max-width: 900px) {
+  .pppoe-forms-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .pppoe-form,
+  .pppoe-profiles-panel,
+  .pppoe-accounts-panel,
+  .pppoe-issued-credentials {
+    padding: 14px;
+  }
+
+  .pppoe-issued-credentials {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .pppoe-issued-credentials .quick-action-button {
+    justify-content: center;
+  }
+
+  .pppoe-profile-row,
+  .pppoe-account-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pppoe-account-actions > input,
+  .pppoe-account-actions > select {
+    max-width: none;
+  }
+
+  .pppoe-price-editor input {
+    flex: 1 1 130px;
+  }
+}

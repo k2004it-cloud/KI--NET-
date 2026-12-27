@@ -37,3 +37,6 @@ verify_jwt = true
 
 [functions.change-admin-password]
 verify_jwt = true
+
+[functions.manage-pppoe]
+verify_jwt = true

@@ -21,8 +21,17 @@ import {
   setAnnouncementPublished as setAnnouncementPublishedInSupabase,
 } from './lib/billingRepository';
 import { supabase, supabaseAdminWritesEnabled, supabaseConfigured } from './lib/supabase';
-import { getMpesaPaymentStatus, reconnectMpesaPaymentByPhone, startMpesaPayment } from './lib/mpesaPayments';
+import { getMpesaPaymentStatus, reconnectMpesaPaymentByPhone, startMpesaPayment, startPppoeRenewal } from './lib/mpesaPayments';
 import { staffAuthEmail, usernameAuthEmail } from './lib/customerAuth';
+import {
+  createPppoeAccount as createPppoeAccountInSupabase,
+  createPppoeProfile as createPppoeProfileInSupabase,
+  loadPppoeManagement,
+  renewPppoeAccount as renewPppoeAccountInSupabase,
+  setPppoeAccountEnabled as setPppoeAccountEnabledInSupabase,
+  updatePppoeAccount as updatePppoeAccountInSupabase,
+  updatePppoeProfilePrice as updatePppoeProfilePriceInSupabase,
+} from './lib/pppoeRepository';
 import {
   changeAdminPassword as changeAdminPasswordInSupabase,
   createAdminAccount as createAdminAccountInSupabase,
@@ -37,6 +46,9 @@ import type {
   CustomerReceipt,
   ManagedCustomerAccount,
   MpesaTransaction,
+  PppoeAccount,
+  PppoePackageType,
+  PppoeProfile,
   VoucherCodeRecord,
   WifiTierPlan,
 } from './types/aura';
@@ -91,6 +103,8 @@ export default function App() {
   const [adminAccounts, setAdminAccounts] = useState<AdminAccount[]>([]);
   const [backendConnected, setBackendConnected] = useState(false);
   const [managedCustomerAccounts, setManagedCustomerAccounts] = useState<ManagedCustomerAccount[]>([]);
+  const [pppoeProfiles, setPppoeProfiles] = useState<PppoeProfile[]>([]);
+  const [pppoeAccounts, setPppoeAccounts] = useState<PppoeAccount[]>([]);
   const [announcements, setAnnouncements] = useState<CustomerAnnouncement[]>([]);
   const [routerSummary, setRouterSummary] = useState<AdminRouterSummary | null>(null);
   const [customerUsername, setCustomerUsername] = useState<string | null>(null);
@@ -358,6 +372,8 @@ export default function App() {
     setTransactions([]);
     setVouchers([]);
     setManagedCustomerAccounts([]);
+    setPppoeProfiles([]);
+    setPppoeAccounts([]);
     setRouterSummary(null);
     if (window.location.pathname !== '/customer') window.history.pushState({}, '', '/customer');
     setRoute('customer');
@@ -416,6 +432,61 @@ export default function App() {
       console.error('Could not load MikroTik session summary.', error);
     }
   }, []);
+
+  const refreshPppoeManagement = useCallback(async () => {
+    const data = await loadPppoeManagement();
+    setPppoeProfiles(data.profiles);
+    setPppoeAccounts(data.accounts);
+    return data;
+  }, []);
+
+  const createPppoeProfile = async (
+    name: string,
+    uploadMbps: number,
+    downloadMbps: number,
+    packageType: PppoePackageType,
+    monthlyPriceKsh: number | null,
+  ) => {
+    const profile = await createPppoeProfileInSupabase(name, uploadMbps, downloadMbps, packageType, monthlyPriceKsh);
+    setPppoeProfiles((current) => [profile, ...current]);
+    return profile;
+  };
+
+  const updatePppoeProfilePrice = async (profileId: string, monthlyPriceKsh: number) => {
+    const profile = await updatePppoeProfilePriceInSupabase(profileId, monthlyPriceKsh);
+    setPppoeProfiles((current) => current.map((item) => item.id === profile.id ? profile : item));
+    return profile;
+  };
+
+  const createPppoeAccount = async (input: {
+    customerName: string;
+    username: string;
+    phoneNumber: string;
+    password: string;
+    profileId: string;
+  }) => {
+    const account = await createPppoeAccountInSupabase(input);
+    setPppoeAccounts((current) => [account, ...current]);
+    return account;
+  };
+
+  const updatePppoeAccount = async (accountId: string, username: string, phoneNumber: string, profileId: string, password: string) => {
+    const account = await updatePppoeAccountInSupabase(accountId, username, phoneNumber, profileId, password);
+    setPppoeAccounts((current) => current.map((item) => item.id === account.id ? account : item));
+    return account;
+  };
+
+  const setPppoeAccountEnabled = async (accountId: string, enabled: boolean) => {
+    const account = await setPppoeAccountEnabledInSupabase(accountId, enabled);
+    setPppoeAccounts((current) => current.map((item) => item.id === account.id ? account : item));
+    return account;
+  };
+
+  const renewPppoeAccount = async (accountId: string) => {
+    const account = await renewPppoeAccountInSupabase(accountId);
+    setPppoeAccounts((current) => current.map((item) => item.id === account.id ? account : item));
+    return account;
+  };
 
   const createAdminAccount = async (username: string, password: string) => {
     await createAdminAccountInSupabase(username, password);
@@ -490,7 +561,10 @@ export default function App() {
               plans={plans}
               backendConnected={backendConnected}
               managedCustomerAccounts={managedCustomerAccounts}
+              pppoeProfiles={pppoeProfiles}
+              pppoeAccounts={pppoeAccounts}
               canCreateCustomerAccounts={isAdmin}
+              canManagePppoe={isAdmin && supabaseAdminWritesEnabled}
               isSuperadmin={adminRole === 'superadmin'}
               adminAccounts={adminAccounts}
               announcements={announcements}
@@ -500,6 +574,15 @@ export default function App() {
               onCreateVoucher={createVoucher}
               onCreateCustomerAccount={createManagedCustomer}
               onRevokeManagedWifi={revokeManagedWifi}
+              onLoadPppoeManagement={refreshPppoeManagement}
+              onCreatePppoeProfile={createPppoeProfile}
+              onUpdatePppoeProfilePrice={updatePppoeProfilePrice}
+              onCreatePppoeAccount={createPppoeAccount}
+              onUpdatePppoeAccount={updatePppoeAccount}
+              onSetPppoeAccountEnabled={setPppoeAccountEnabled}
+              onRenewPppoeAccount={renewPppoeAccount}
+              onStartPppoeRenewal={startPppoeRenewal}
+              onGetPaymentStatus={getMpesaPaymentStatus}
               onLoadAdminAccounts={refreshAdminAccounts}
               onCreateAdminAccount={createAdminAccount}
               onCreateSuperadminAccount={createSuperadminAccount}

@@ -20,6 +20,9 @@ export interface MpesaTransaction {
   amountKsh: number;
   timestamp: string;
   status: PaymentStatus;
+  deviceName?: string | null;
+  deviceMac?: string | null;
+  deviceMacBound?: boolean;
 }
 
 export interface VoucherCodeRecord {
@@ -46,6 +49,37 @@ export interface CustomerReceipt {
 export interface ManagedCustomerAccount {
   userId: string;
   username: string;
+  createdAt: string;
+}
+
+export type PppoeSyncStatus = 'pending' | 'provisioning' | 'provisioning_failed' | 'synced';
+export type PppoePackageType = 'monthly' | 'unlimited';
+
+export interface PppoeProfile {
+  id: string;
+  name: string;
+  routerProfileName: string;
+  uploadMbps: number;
+  downloadMbps: number;
+  packageType: PppoePackageType;
+  monthlyPriceKsh: number | null;
+  syncStatus: PppoeSyncStatus;
+  lastError: string | null;
+  createdAt: string;
+}
+
+export interface PppoeAccount {
+  id: string;
+  customerName: string;
+  username: string;
+  profileId: string;
+  profileName: string;
+  packageType: PppoePackageType;
+  phoneNumber: string | null;
+  expiresAt: string | null;
+  enabled: boolean;
+  syncStatus: PppoeSyncStatus;
+  lastError: string | null;
   createdAt: string;
 }
 

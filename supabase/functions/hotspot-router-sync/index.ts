@@ -65,14 +65,17 @@ Deno.serve(async (request: Request) => {
     }
     if (!activation) return reply('NONE');
 
+    const bindMac = accessType === 'payment' && activation.bind_mac === true;
+    const targetMac = typeof activation.client_mac === 'string' ? activation.client_mac.toUpperCase() : 'none';
     return reply([
       accessType === 'managed' ? activation.id : activation.transaction_id,
-      activation.username,
-      activation.password,
+      bindMac ? targetMac : activation.username,
+      bindMac ? '' : activation.password,
       accessType === 'managed' ? 'permanent' : `${activation.duration_hours}h`,
-      activation.device_limit,
+      bindMac ? 1 : activation.device_limit,
       activation.rate_limit,
-      activation.client_mac ?? 'none',
+      targetMac,
+      bindMac ? 'true' : 'false',
       accessType,
     ].join('|'));
   }
@@ -239,6 +242,86 @@ Deno.serve(async (request: Request) => {
     return existing?.status === 'activated' && existing.active_mac === activeMac
       ? reply('OK')
       : reply('NOT_READY', 409);
+  }
+
+  if (action === 'claim-pppoe-profile') {
+    const { data, error } = await service.rpc('claim_pppoe_profile_sync');
+    if (error) {
+      console.error('Could not claim a PPPoE profile update.', error.message);
+      return reply('SYNC_ERROR', 503);
+    }
+    const profile = Array.isArray(data) ? data[0] : data;
+    return profile
+      ? reply([profile.id, profile.router_profile_name, profile.rate_limit].join('|'))
+      : reply('NONE');
+  }
+
+  if (action === 'pppoe-profile-ready' || action === 'pppoe-profile-fail') {
+    const profileId = url.searchParams.get('profile_id') ?? '';
+    if (!/^[0-9a-f-]{36}$/i.test(profileId)) return reply('INVALID_PROFILE', 400);
+    if (action === 'pppoe-profile-ready') {
+      const { data, error } = await service.from('pppoe_profiles')
+        .update({ sync_status: 'synced', claimed_at: null, last_error: null })
+        .eq('id', profileId).eq('sync_status', 'provisioning').select('id').maybeSingle();
+      if (error) return reply('SYNC_ERROR', 503);
+      if (data) return reply('OK');
+      const { data: existing, error: lookupError } = await service.from('pppoe_profiles')
+        .select('sync_status').eq('id', profileId).maybeSingle();
+      if (lookupError) return reply('SYNC_ERROR', 503);
+      return existing?.sync_status === 'synced' ? reply('OK') : reply('NOT_READY', 409);
+    }
+
+    const reason = url.searchParams.get('reason') ?? '';
+    if (!['profile_error', 'routeros_error'].includes(reason)) return reply('INVALID_REASON', 400);
+    const { data, error } = await service.from('pppoe_profiles')
+      .update({ sync_status: 'provisioning_failed', claimed_at: null, last_error: reason })
+      .eq('id', profileId).eq('sync_status', 'provisioning').select('id').maybeSingle();
+    if (error) return reply('SYNC_ERROR', 503);
+    if (data) return reply('OK');
+    const { data: existing, error: lookupError } = await service.from('pppoe_profiles')
+      .select('sync_status').eq('id', profileId).maybeSingle();
+    if (lookupError) return reply('SYNC_ERROR', 503);
+    return existing?.sync_status === 'provisioning_failed' ? reply('OK') : reply('NOT_READY', 409);
+  }
+
+  if (action === 'claim-pppoe-account') {
+    const { data, error } = await service.rpc('claim_pppoe_account_sync');
+    if (error) {
+      console.error('Could not claim a PPPoE account update.', error.message);
+      return reply('SYNC_ERROR', 503);
+    }
+    const account = Array.isArray(data) ? data[0] : data;
+    return account
+      ? reply([account.id, account.username, account.password, account.router_profile_name, account.enabled ? 'true' : 'false'].join('|'))
+      : reply('NONE');
+  }
+
+  if (action === 'pppoe-account-ready' || action === 'pppoe-account-fail') {
+    const accountId = url.searchParams.get('account_id') ?? '';
+    if (!/^[0-9a-f-]{36}$/i.test(accountId)) return reply('INVALID_ACCOUNT', 400);
+    if (action === 'pppoe-account-ready') {
+      const { data, error } = await service.from('pppoe_accounts')
+        .update({ sync_status: 'synced', claimed_at: null, last_error: null })
+        .eq('id', accountId).eq('sync_status', 'provisioning').select('id').maybeSingle();
+      if (error) return reply('SYNC_ERROR', 503);
+      if (data) return reply('OK');
+      const { data: existing, error: lookupError } = await service.from('pppoe_accounts')
+        .select('sync_status').eq('id', accountId).maybeSingle();
+      if (lookupError) return reply('SYNC_ERROR', 503);
+      return existing?.sync_status === 'synced' ? reply('OK') : reply('NOT_READY', 409);
+    }
+
+    const reason = url.searchParams.get('reason') ?? '';
+    if (!['user_error', 'routeros_error'].includes(reason)) return reply('INVALID_REASON', 400);
+    const { data, error } = await service.from('pppoe_accounts')
+      .update({ sync_status: 'provisioning_failed', claimed_at: null, last_error: reason })
+      .eq('id', accountId).eq('sync_status', 'provisioning').select('id').maybeSingle();
+    if (error) return reply('SYNC_ERROR', 503);
+    if (data) return reply('OK');
+    const { data: existing, error: lookupError } = await service.from('pppoe_accounts')
+      .select('sync_status').eq('id', accountId).maybeSingle();
+    if (lookupError) return reply('SYNC_ERROR', 503);
+    return existing?.sync_status === 'provisioning_failed' ? reply('OK') : reply('NOT_READY', 409);
   }
 
   return reply('INVALID_ACTION', 400);

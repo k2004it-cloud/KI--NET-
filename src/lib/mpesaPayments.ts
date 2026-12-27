@@ -5,11 +5,15 @@ export interface MpesaPaymentStart {
   receiptCode: string;
   status: 'processing';
   message: string;
+  amountKsh?: number;
+  planName?: string;
 }
 
 export interface HotspotClientContext {
   clientMac: string | null;
   clientIp: string | null;
+  bindMac?: boolean;
+  deviceName?: string | null;
 }
 
 export type HotspotActivationStatus =
@@ -26,10 +30,15 @@ export interface MpesaPaymentStatus {
   mpesaReceipt: string | null;
   planName: string;
   amountKsh: number;
+  purchaseType?: 'wifi' | 'pppoe_renewal';
+  pppoeRenewalStatus?: 'renewed' | 'account_unavailable' | null;
   hotspotAccess: {
     status: HotspotActivationStatus;
     username?: string;
     password?: string;
+    deviceName?: string | null;
+    deviceMac?: string | null;
+    bindMac?: boolean;
     routerUserReady: boolean;
     failureReason: string | null;
     sessionActive: boolean;
@@ -67,11 +76,25 @@ export async function startMpesaPayment(
       planId,
       clientMac: clientContext?.clientMac ?? null,
       clientIp: clientContext?.clientIp ?? null,
+      bindMac: clientContext?.bindMac ?? false,
+      deviceName: clientContext?.deviceName ?? null,
     },
   });
   if (error) throw new Error('Could not contact the payment service. Please try again.');
   if (!data || typeof data.receiptCode !== 'string' || data.status !== 'processing') {
     throw new Error(typeof data?.error === 'string' ? data.error : 'Payment request could not be started.');
+  }
+  return data as MpesaPaymentStart;
+}
+
+export async function startPppoeRenewal(phone: string): Promise<MpesaPaymentStart> {
+  if (!supabase) throw new Error('Payment service is not configured.');
+  const { data, error } = await supabase.functions.invoke('mpesa-stk-push', {
+    body: { action: 'pppoe-renewal', phone },
+  });
+  if (error) throw new Error(await functionErrorMessage(error, 'Could not contact the payment service.'));
+  if (!data || typeof data.receiptCode !== 'string' || data.status !== 'processing') {
+    throw new Error(typeof data?.error === 'string' ? data.error : 'PPPoE renewal payment could not be started.');
   }
   return data as MpesaPaymentStart;
 }

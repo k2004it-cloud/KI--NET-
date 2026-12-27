@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { CheckCircle2, Gift, Megaphone, Network, PhoneCall, Wifi } from 'lucide-react';
+import { CheckCircle2, Gift, Megaphone, Network, PhoneCall, Tv, Wifi } from 'lucide-react';
 import { KshCurrency } from './KshCurrency';
 import { SystemFooter } from './SystemFooter';
 import { createRouterOsChapResponse, getRouterOsChapBytes } from '../lib/mikrotikChap';
@@ -48,6 +48,11 @@ function getHotspotClientContext(): HotspotClientContext {
   };
 }
 
+function normalizeDeviceMac(value: string) {
+  const normalized = value.trim().replace(/-/g, ':').toUpperCase();
+  return /^[0-9A-F]{2}(:[0-9A-F]{2}){5}$/.test(normalized) ? normalized : null;
+}
+
 function getConnectedDestination(receiptCode: string) {
   const destination = new URL('/connected', window.location.origin);
   destination.searchParams.set('receipt', receiptCode);
@@ -82,6 +87,12 @@ function isHotspotSessionFresh(access: MpesaPaymentStatus['hotspotAccess']) {
   if (!access?.sessionActive || !access.sessionCheckedAt) return false;
   const ageMs = Date.now() - Date.parse(access.sessionCheckedAt);
   return Number.isFinite(ageMs) && ageMs >= -30_000 && ageMs <= 60_000;
+}
+
+function getBoundDevice(access: MpesaPaymentStatus['hotspotAccess']) {
+  return access?.bindMac && access.deviceMac
+    ? { mac: access.deviceMac, name: access.deviceName ?? null }
+    : null;
 }
 
 function submitHotspotChapForm(
@@ -145,6 +156,14 @@ export function CustomerBillingView({
 }: CustomerBillingViewProps) {
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [phone, setPhone] = useState('');
+  const [devicePlanId, setDevicePlanId] = useState('');
+  const [deviceMac, setDeviceMac] = useState('');
+  const [deviceName, setDeviceName] = useState('');
+  const [devicePhone, setDevicePhone] = useState('');
+  const [deviceMessage, setDeviceMessage] = useState('');
+  const [showDeviceForm, setShowDeviceForm] = useState(false);
+  const [deviceCheckoutStep, setDeviceCheckoutStep] = useState<'packages' | 'binding'>('packages');
+  const [devicePurchase, setDevicePurchase] = useState<{ mac: string; name: string | null } | null>(null);
   const [voucherCode, setVoucherCode] = useState('');
   const [showVoucher, setShowVoucher] = useState(false);
   const [account, setAccount] = useState('');
@@ -179,6 +198,7 @@ export function CustomerBillingView({
   const managedWifiConnected = new URLSearchParams(window.location.search).get('managed_wifi') === 'connected';
   const hasManagedHotspotHandoff = Boolean(getHotspotLoginHandoff());
   const selectedPlan = plans.find((plan) => plan.id === selectedPlanId);
+  const selectedDevicePlan = plans.find((plan) => plan.id === devicePlanId);
   const hotspotLoginHandoff = paymentState === 'completed' ? getHotspotLoginHandoff() : null;
   const routerSessionActive = isHotspotSessionFresh(hotspotAccess);
 
@@ -191,6 +211,20 @@ export function CustomerBillingView({
       window.removeEventListener('offline', updateBrowserOnline);
     };
   }, []);
+
+  useEffect(() => {
+    if (!showDeviceForm) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowDeviceForm(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [showDeviceForm]);
 
   const submitPayment = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -217,7 +251,70 @@ export function CustomerBillingView({
     setPaymentReceipt('');
     setHotspotAccess(null);
     try {
-      const result = await onStartPayment(phone, selectedPlan.id, getHotspotClientContext());
+      const context = devicePurchase
+        ? { clientMac: devicePurchase.mac, clientIp: null, bindMac: true, deviceName: devicePurchase.name }
+        : getHotspotClientContext();
+      const result = await onStartPayment(phone, selectedPlan.id, context);
+      setPaymentReference(result.receiptCode);
+      setPaymentState('processing');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'M-Pesa request could not be started.');
+      setPaymentState('failed');
+    } finally {
+      paymentStartInFlight.current = false;
+    }
+  };
+
+  const submitDevicePayment = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (paymentStartInFlight.current) return;
+    const plan = plans.find((item) => item.id === devicePlanId);
+    if (!plan) {
+      setDeviceMessage('Choose an internet package.');
+      return;
+    }
+
+    const normalizedMac = normalizeDeviceMac(deviceMac);
+    if (!normalizedMac) {
+      setDeviceMessage('Enter the TV or device MAC address in the format 00:11:22:AA:BB:CC.');
+      return;
+    }
+    const trimmedName = deviceName.trim();
+    if (trimmedName.length > 40 || /[\u0000-\u001f|]/.test(trimmedName)) {
+      setDeviceMessage('Device name must be 1-40 characters and cannot contain control characters or |.');
+      return;
+    }
+
+    let digits = devicePhone.replace(/\D/g, '');
+    if (digits.startsWith('254')) digits = digits.slice(3);
+    if (digits.startsWith('0')) digits = digits.slice(1);
+    if (!/^[17]\d{8}$/.test(digits)) {
+      setDeviceMessage('Enter a valid M-Pesa number.');
+      return;
+    }
+
+    const boundDevice = { mac: normalizedMac, name: trimmedName || null };
+    const paymentPhone = devicePhone.trim();
+    paymentStartInFlight.current = true;
+    setDeviceMessage('');
+    setDevicePurchase(boundDevice);
+    setShowDeviceForm(false);
+    setSelectedPlanId(plan.id);
+    setPhone(paymentPhone);
+    setMessage('');
+    setPaymentPromptOpen(true);
+    setPhoneEntryOpen(false);
+    setPaymentState('starting');
+    setPaymentReference('');
+    setPaymentReceipt('');
+    setHotspotAccess(null);
+    try {
+      const result = await onStartPayment(paymentPhone, plan.id, {
+        clientMac: boundDevice.mac,
+        clientIp: null,
+        bindMac: true,
+        deviceName: boundDevice.name,
+      });
       setPaymentReference(result.receiptCode);
       setPaymentState('processing');
     } catch (error) {
@@ -240,6 +337,7 @@ export function CustomerBillingView({
         if (result.status === 'completed') {
           setPaymentReceipt(result.mpesaReceipt ?? '');
           setHotspotAccess(result.hotspotAccess);
+          setDevicePurchase(getBoundDevice(result.hotspotAccess));
           setPaymentState('completed');
         } else if (result.status === 'failed') {
           setPaymentState('failed');
@@ -266,6 +364,7 @@ export function CustomerBillingView({
     let active = true;
     let attempts = 0;
     let finished = false;
+    let boundDeviceReady = false;
     let timer = 0;
     const pollForActivation = async () => {
       if (!active || finished) return;
@@ -275,6 +374,8 @@ export function CustomerBillingView({
         if (!active) return;
         if (result.status === 'completed') {
           setHotspotAccess(result.hotspotAccess);
+          setDevicePurchase(getBoundDevice(result.hotspotAccess));
+          boundDeviceReady = Boolean(result.hotspotAccess?.bindMac && result.hotspotAccess.routerUserReady);
           if (result.hotspotAccess?.status === 'activated' && isHotspotSessionFresh(result.hotspotAccess)) {
             finished = true;
             window.clearInterval(timer);
@@ -289,7 +390,9 @@ export function CustomerBillingView({
       if (attempts >= 60) {
         finished = true;
         window.clearInterval(timer);
-        setMessage('Payment is confirmed, but the router has not confirmed access yet. Do not pay again; use your payment reference to check again or contact support.');
+        setMessage(boundDeviceReady
+          ? 'Payment is confirmed and the router has prepared access for your TV/device. Connect it to K-NET Wi-Fi; do not pay again.'
+          : 'Payment is confirmed, but the router has not confirmed access yet. Do not pay again; use your payment reference to check again or contact support.');
       }
     };
     void pollForActivation();
@@ -360,6 +463,7 @@ export function CustomerBillingView({
   }, [connectionVerification, isConnectedPage]);
 
   const selectPlan = (planId: string) => {
+    setDevicePurchase(null);
     setSelectedPlanId(planId);
     setMessage('');
     onClearReceipt();
@@ -402,6 +506,7 @@ export function CustomerBillingView({
       setPaymentReference(result.receiptCode);
       setPaymentReceipt(result.mpesaReceipt ?? '');
       setHotspotAccess(result.hotspotAccess);
+      setDevicePurchase(getBoundDevice(result.hotspotAccess));
       setPhone(account.trim());
       setPaymentState(result.status === 'completed' ? 'completed' : 'processing');
       setPaymentPromptOpen(true);
@@ -448,6 +553,7 @@ export function CustomerBillingView({
       setPaymentReference(result.receiptCode);
       setPaymentReceipt(result.mpesaReceipt ?? '');
       setHotspotAccess(result.hotspotAccess);
+      setDevicePurchase(getBoundDevice(result.hotspotAccess));
       setPaymentState('completed');
       setPhoneEntryOpen(false);
       setPaymentPromptOpen(true);
@@ -466,8 +572,11 @@ export function CustomerBillingView({
       if (result.status === 'completed') {
         setPaymentReceipt(result.mpesaReceipt ?? '');
         setHotspotAccess(result.hotspotAccess);
+        setDevicePurchase(getBoundDevice(result.hotspotAccess));
         setPaymentState('completed');
-        setMessage('Payment confirmed. Preparing your Wi-Fi connection…');
+        setMessage(result.hotspotAccess?.bindMac
+          ? 'Payment confirmed. Preparing access for your TV or device…'
+          : 'Payment confirmed. Preparing your Wi-Fi connection…');
       } else if (result.status === 'failed') {
         setPaymentState('failed');
         setMessage('M-Pesa reports this request was not completed. Check your M-Pesa message before starting another payment.');
@@ -547,6 +656,7 @@ export function CustomerBillingView({
     if (
       !paymentPromptOpen
       || paymentState !== 'completed'
+      || hotspotAccess?.bindMac
       || !(
         (hotspotAccess?.status === 'provisioning' && hotspotAccess.routerUserReady)
         || (hotspotAccess?.status === 'activated' && !isHotspotSessionFresh(hotspotAccess))
@@ -683,7 +793,9 @@ export function CustomerBillingView({
             <form className="checkout-card" onSubmit={submitPayment}>
               <span className="checkout-step-label">SECURE CHECKOUT</span>
               <h1>Enter your phone number</h1>
-              <p>We will send the M-Pesa payment request to this number.</p>
+              <p>{devicePurchase
+                ? `We will bind this package to ${devicePurchase.name || devicePurchase.mac}.`
+                : 'We will send the M-Pesa payment request to this number.'}</p>
               <div className="checkout-plan-summary">
                 <span>{selectedPlan.durationLabel} package</span>
                 <strong>KSh {selectedPlan.priceKsh.toLocaleString('en-KE')}</strong>
@@ -703,15 +815,19 @@ export function CustomerBillingView({
               />
               {message && <p className="hotspot-error" role="alert">{message}</p>}
               <button type="submit" className="mpesa-confirm-button">Send M-Pesa request</button>
-              <small>Keep this page open on the device you want to connect. Approve the request on your phone. Never share your M-Pesa PIN.</small>
+              <small>{devicePurchase
+                ? 'Keep this page open while the router prepares the TV/device access. Approve the request on your phone; never share your M-Pesa PIN.'
+                : 'Keep this page open on the device you want to connect. Approve the request on your phone. Never share your M-Pesa PIN.'}</small>
             </form>
           ) : (
             <section className="checkout-card mpesa-checkout-prompt" role="dialog" aria-modal="true" aria-labelledby="mpesa-prompt-title">
               <span className="mpesa-prompt-mark" aria-hidden="true">M</span>
               <span className="checkout-step-label">PAYMENT REQUEST</span>
-              <h1 id="mpesa-prompt-title">{paymentState === 'completed' ? 'Payment received — connecting you' : paymentState === 'failed' ? 'Payment not completed' : paymentState === 'starting' ? 'Sending M-Pesa prompt…' : 'Waiting for payment'}</h1>
+              <h1 id="mpesa-prompt-title">{paymentState === 'completed' ? devicePurchase ? 'Payment received — setting up your TV' : 'Payment received — connecting you' : paymentState === 'failed' ? 'Payment not completed' : paymentState === 'starting' ? 'Sending M-Pesa prompt…' : 'Waiting for payment'}</h1>
               <p>{paymentState === 'completed'
-                ? <>M-Pesa confirmed your payment to <strong>{phone}</strong>. We are connecting your device now. Do not pay again.</>
+                ? devicePurchase
+                  ? <>M-Pesa confirmed your payment to <strong>{phone}</strong>. We are preparing access for <strong>{devicePurchase.name || devicePurchase.mac}</strong>. Do not pay again.</>
+                  : <>M-Pesa confirmed your payment to <strong>{phone}</strong>. We are connecting your device now. Do not pay again.</>
                 : paymentState === 'failed'
                   ? <>M-Pesa did not confirm this payment request to <strong>{phone}</strong>. Check your M-Pesa message before trying again.</>
                   : paymentState === 'starting'
@@ -735,10 +851,13 @@ export function CustomerBillingView({
                 </button>
               )}
               {paymentState === 'completed' && (hotspotAccess?.status === 'pending' || hotspotAccess?.status === 'payment_confirmed') && (
-                <p className="mpesa-service-note">Payment is confirmed. The router is preparing your HotSpot account; keep this page open and do not pay again.</p>
+                <p className="mpesa-service-note">Payment is confirmed. The router is preparing {hotspotAccess.bindMac ? 'your TV/device access' : 'your HotSpot account'}; keep this page open and do not pay again.</p>
               )}
               {paymentState === 'completed' && hotspotAccess?.status === 'provisioning' && !hotspotAccess.routerUserReady && (
-                <p className="mpesa-service-note">Payment is confirmed. The router is provisioning your package; this page will continue checking.</p>
+                <p className="mpesa-service-note">Payment is confirmed. The router is provisioning {hotspotAccess.bindMac ? 'your TV/device access' : 'your package'}; this page will continue checking.</p>
+              )}
+              {paymentState === 'completed' && hotspotAccess?.bindMac && hotspotAccess.status === 'provisioning' && hotspotAccess.routerUserReady && (
+                <p className="mpesa-service-note">Access is ready for {hotspotAccess.deviceName || hotspotAccess.deviceMac || 'your TV/device'}. Connect that device to K-NET Wi-Fi; it will authenticate using its bound MAC address.</p>
               )}
               {paymentState === 'completed' && hotspotAccess?.status === 'provisioning_failed' && (
                 <p className="mpesa-service-note">Payment is confirmed, but the router reported a provisioning issue. Automatic retry is in progress; do not pay again.</p>
@@ -747,12 +866,16 @@ export function CustomerBillingView({
                 <p className="mpesa-service-note" role="status">MikroTik confirmed an active HotSpot session. Your package is connected.</p>
               )}
               {paymentState === 'completed' && hotspotAccess?.status === 'activated' && !routerSessionActive && (
-                <p className="mpesa-service-note">This package was activated previously, but MikroTik has not recently confirmed an active session. Reconnect using the sign-in option below; do not pay again.</p>
+                <p className="mpesa-service-note">{hotspotAccess.bindMac
+                  ? `Access is ready for ${hotspotAccess.deviceName || hotspotAccess.deviceMac || 'your TV/device'}. Connect that device to K-NET Wi-Fi; do not pay again.`
+                  : 'This package was activated previously, but MikroTik has not recently confirmed an active session. Reconnect using the sign-in option below; do not pay again.'}</p>
               )}
-              {paymentState === 'completed' && (
-                (hotspotAccess?.status === 'provisioning' && hotspotAccess.routerUserReady)
-                || (hotspotAccess?.status === 'activated' && !routerSessionActive)
-              ) && (
+              {paymentState === 'completed'
+                && !hotspotAccess?.bindMac
+                && (
+                  (hotspotAccess?.status === 'provisioning' && hotspotAccess.routerUserReady)
+                  || (hotspotAccess?.status === 'activated' && !routerSessionActive)
+                ) && (
                 <div className="mpesa-service-note">
                   {hotspotLoginHandoff ? (
                     hotspotLoginHandoff.loginUrl.protocol === 'https:' ? (
@@ -912,6 +1035,142 @@ export function CustomerBillingView({
           </fieldset>
 
         </form>
+
+        <section className="reconnect-card tv-device-payment-card" aria-labelledby="tv-device-payment-title">
+          <div className="tv-device-payment-heading">
+            <Tv size={21} aria-hidden="true" />
+            <div>
+              <h2 id="tv-device-payment-title">Pay for TV / Device</h2>
+              <p>Buy an internet package for your TV or another device.</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={plans.length === 0}
+            onClick={() => {
+              setDeviceMessage('');
+              setDeviceCheckoutStep('packages');
+              setShowDeviceForm(true);
+            }}
+          >
+            Pay for TV
+          </button>
+          {plans.length === 0 && <p className="tv-device-no-packages">There are no internet packages available right now.</p>}
+        </section>
+
+        {showDeviceForm && (
+          <div className="tv-device-modal-overlay">
+            <button
+              type="button"
+              className="tv-device-modal-backdrop"
+              aria-label="Close TV/device payment"
+              onClick={() => setShowDeviceForm(false)}
+            />
+            <section className="tv-device-modal" role="dialog" aria-modal="true" aria-labelledby="tv-device-modal-title">
+              <button
+                type="button"
+                className="tv-device-modal-close"
+                aria-label="Close"
+                onClick={() => setShowDeviceForm(false)}
+              >
+                ×
+              </button>
+              <div className="tv-device-modal-title">
+                <Tv size={22} aria-hidden="true" />
+                <div>
+                  <span className="checkout-step-label">{deviceCheckoutStep === 'packages' ? 'STEP 1 · CHOOSE A PACKAGE' : 'STEP 2 · DEVICE DETAILS'}</span>
+                  <h2 id="tv-device-modal-title">{deviceCheckoutStep === 'packages' ? 'Choose a package' : selectedDevicePlan?.name}</h2>
+                </div>
+              </div>
+              {deviceCheckoutStep === 'packages' ? (
+                plans.length > 0 ? (
+                  <div className="tv-device-package-grid">
+                    {plans.map((plan) => (
+                      <button
+                        type="button"
+                        className="tv-device-package-card"
+                        key={plan.id}
+                        onClick={() => {
+                          setDevicePlanId(plan.id);
+                          setDeviceMessage('');
+                          setDeviceCheckoutStep('binding');
+                        }}
+                        aria-label={`Choose ${plan.name}, KSh ${plan.priceKsh}, valid for ${plan.durationLabel}`}
+                      >
+                        <strong>{plan.name}</strong>
+                        <span>KSh {plan.priceKsh.toLocaleString('en-KE')}</span>
+                        <small>{plan.durationLabel} · {plan.downlinkMbps} Mbps</small>
+                        <b>Select package</b>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="tv-device-no-packages">There are no internet packages available right now.</p>
+                )
+              ) : selectedDevicePlan ? (
+                <>
+                  <button
+                    type="button"
+                    className="tv-device-step-back"
+                    onClick={() => setDeviceCheckoutStep('packages')}
+                  >
+                    ← Choose a different package
+                  </button>
+                  <div className="tv-device-plan-summary">
+                    <span>{selectedDevicePlan.durationLabel} · {selectedDevicePlan.downlinkMbps} Mbps download</span>
+                    <strong>KSh {selectedDevicePlan.priceKsh.toLocaleString('en-KE')}</strong>
+                  </div>
+                  <form className="tv-device-payment-form" onSubmit={submitDevicePayment}>
+                    <label htmlFor="tv-device-mac">TV / Device Wi-Fi MAC address</label>
+                    <input
+                      id="tv-device-mac"
+                      type="text"
+                      inputMode="text"
+                      autoCapitalize="characters"
+                      autoCorrect="off"
+                      maxLength={17}
+                      placeholder="00:11:22:AA:BB:CC"
+                      value={deviceMac}
+                      onChange={(event) => setDeviceMac(event.target.value)}
+                      required
+                    />
+                    <small>Find this in the TV’s Network or Wi-Fi settings. This page cannot scan your local network.</small>
+                    <label htmlFor="tv-device-name">Device name <span>(optional)</span></label>
+                    <input
+                      id="tv-device-name"
+                      type="text"
+                      maxLength={40}
+                      placeholder="Living room TV"
+                      value={deviceName}
+                      onChange={(event) => setDeviceName(event.target.value)}
+                    />
+                    <label htmlFor="tv-device-phone">Safaricom M-Pesa number</label>
+                    <input
+                      id="tv-device-phone"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      placeholder="07XX XXX XXX"
+                      value={devicePhone}
+                      onChange={(event) => setDevicePhone(event.target.value)}
+                      required
+                    />
+                    {deviceMessage && <p className="hotspot-error" role="alert">{deviceMessage}</p>}
+                    <div className="tv-device-form-actions">
+                      <button type="button" className="checkout-back-button" onClick={() => setShowDeviceForm(false)}>Cancel</button>
+                      <button type="submit" disabled={paymentState === 'starting' || paymentState === 'processing'}>
+                        Pay KSh {selectedDevicePlan.priceKsh.toLocaleString('en-KE')}
+                      </button>
+                    </div>
+                    <small>After payment, the router binds access to this MAC address. It must have HotSpot MAC authentication enabled.</small>
+                  </form>
+                </>
+              ) : (
+                <p className="tv-device-no-packages">Choose a package to continue.</p>
+              )}
+            </section>
+          </div>
+        )}
 
         <form className="reconnect-card" onSubmit={submitAccount}>
           <h2>Reconnect with your phone number</h2>

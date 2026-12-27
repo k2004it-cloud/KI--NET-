@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   Megaphone,
   Menu,
+  Network,
   Package,
   Plus,
   ReceiptText,
@@ -28,10 +29,14 @@ import type {
   CustomerAnnouncement,
   MpesaTransaction,
   VoucherCodeRecord,
+  PppoeAccount,
+  PppoePackageType,
+  PppoeProfile,
   WifiTierPlan,
 } from '../types/aura';
 import type { AdminAccount } from '../lib/adminRepository';
 import type { AdminRouterSummary } from '../lib/billingRepository';
+import type { MpesaPaymentStart, MpesaPaymentStatus } from '../lib/mpesaPayments';
 import { formatKsh } from './KshCurrency';
 import { SystemFooter } from './SystemFooter';
 import { ManagedCustomerAccountsView } from './ManagedCustomerAccountsView';
@@ -39,13 +44,17 @@ import { AdminPackageManagementView } from './AdminPackageManagementView';
 import { AdminAccountManagementPanel } from './AdminAccountManagementPanel';
 import { AdminPwaInstallButton } from './AdminPwaInstallButton';
 import { AdminAnnouncementsView } from './AdminAnnouncementsView';
+import { PppoeManagementView } from './PppoeManagementView';
 
 interface AdminBillingViewProps {
   transactions: MpesaTransaction[];
   vouchers: VoucherCodeRecord[];
   plans: WifiTierPlan[];
   managedCustomerAccounts: ManagedCustomerAccount[];
+  pppoeProfiles: PppoeProfile[];
+  pppoeAccounts: PppoeAccount[];
   canCreateCustomerAccounts: boolean;
+  canManagePppoe: boolean;
   isSuperadmin: boolean;
   adminAccounts: AdminAccount[];
   announcements: CustomerAnnouncement[];
@@ -56,6 +65,15 @@ interface AdminBillingViewProps {
   onCreateVoucher: (voucher: VoucherCodeRecord) => Promise<void>;
   onCreateCustomerAccount: (username: string, password: string) => Promise<void>;
   onRevokeManagedWifi: (userId: string) => Promise<void>;
+  onLoadPppoeManagement: () => Promise<unknown>;
+  onCreatePppoeProfile: (name: string, uploadMbps: number, downloadMbps: number, packageType: PppoePackageType, monthlyPriceKsh: number | null) => Promise<PppoeProfile>;
+  onUpdatePppoeProfilePrice: (profileId: string, monthlyPriceKsh: number) => Promise<PppoeProfile>;
+  onCreatePppoeAccount: (input: { customerName: string; username: string; phoneNumber: string; password: string; profileId: string }) => Promise<PppoeAccount>;
+  onUpdatePppoeAccount: (accountId: string, username: string, phoneNumber: string, profileId: string, password: string) => Promise<PppoeAccount>;
+  onSetPppoeAccountEnabled: (accountId: string, enabled: boolean) => Promise<PppoeAccount>;
+  onRenewPppoeAccount: (accountId: string) => Promise<PppoeAccount>;
+  onStartPppoeRenewal: (phone: string) => Promise<MpesaPaymentStart>;
+  onGetPaymentStatus: (receiptCode: string) => Promise<MpesaPaymentStatus>;
   onLoadAdminAccounts: () => Promise<void>;
   onCreateAdminAccount: (username: string, password: string) => Promise<void>;
   onCreateSuperadminAccount: (username: string, password: string) => Promise<void>;
@@ -97,6 +115,7 @@ const navGroups = [
     title: 'Network management',
     items: [
       { id: 'network-status', label: 'Network status', icon: Wifi, target: 'network-status' },
+      { id: 'pppoe', label: 'PPPoE access', icon: Network, target: 'pppoe' },
     ],
   },
   {
@@ -128,12 +147,13 @@ function createVoucherCode(existingCodes: Set<string>) {
 function exportCsv(transactions: MpesaTransaction[]) {
   const escapeCsv = (value: string) => `"${value.replace(/"/g, '""')}"`;
   const rows = [
-    ['Receipt', 'Customer', 'Phone', 'Plan', 'Amount KSh', 'Status', 'Date'].join(','),
+    ['Receipt', 'Customer', 'Phone', 'Plan', 'Device', 'Amount KSh', 'Status', 'Date'].join(','),
     ...transactions.map((transaction) => [
       transaction.receiptCode,
       transaction.subscriberName,
       transaction.phoneNumber,
       transaction.planName,
+      transaction.deviceName || transaction.deviceMac || '',
       transaction.amountKsh,
       transaction.status,
       transaction.timestamp,
@@ -154,7 +174,10 @@ export function AdminBillingView({
   vouchers,
   plans,
   managedCustomerAccounts,
+  pppoeProfiles,
+  pppoeAccounts,
   canCreateCustomerAccounts,
+  canManagePppoe,
   isSuperadmin,
   adminAccounts,
   announcements,
@@ -165,6 +188,15 @@ export function AdminBillingView({
   onCreateVoucher,
   onCreateCustomerAccount,
   onRevokeManagedWifi,
+  onLoadPppoeManagement,
+  onCreatePppoeProfile,
+  onUpdatePppoeProfilePrice,
+  onCreatePppoeAccount,
+  onUpdatePppoeAccount,
+  onSetPppoeAccountEnabled,
+  onRenewPppoeAccount,
+  onStartPppoeRenewal,
+  onGetPaymentStatus,
   onLoadAdminAccounts,
   onCreateAdminAccount,
   onCreateSuperadminAccount,
@@ -197,7 +229,7 @@ export function AdminBillingView({
     const normalizedQuery = query.trim().toLowerCase();
     if (!normalizedQuery) return transactions;
     return transactions.filter((transaction) =>
-      [transaction.receiptCode, transaction.subscriberName, transaction.phoneNumber, transaction.planName]
+      [transaction.receiptCode, transaction.subscriberName, transaction.phoneNumber, transaction.planName, transaction.deviceName ?? '', transaction.deviceMac ?? '']
         .some((value) => value.toLowerCase().includes(normalizedQuery)),
     );
   }, [query, transactions]);
@@ -353,9 +385,12 @@ export function AdminBillingView({
   const showAdminAccounts = activeNav === 'admin-accounts' && isSuperadmin;
   const showAnnouncements = activeNav === 'announcements';
   const showNetworkStatus = activeNav === 'network-status';
+  const showPppoe = activeNav === 'pppoe';
   const overviewDescription = 'Manage K NET Wi-Fi packages, customer payments, vouchers, and accounts.';
   const pageDescription = showAdminAccounts
     ? 'Create and maintain administrator accounts.'
+    : showPppoe
+      ? 'Create MikroTik PPP profiles and manage customer PPPoE credentials.'
     : showAnnouncements
       ? 'Publish service updates directly to the customer portal.'
     : showNetworkStatus
@@ -596,6 +631,21 @@ export function AdminBillingView({
 
           {showPackages && <AdminPackageManagementView plans={plans} onSavePlan={onSavePlan} onRemovePlan={onRemovePlan} />}
 
+          {showPppoe && <PppoeManagementView
+            profiles={pppoeProfiles}
+            accounts={pppoeAccounts}
+            canManage={canManagePppoe}
+            onLoad={onLoadPppoeManagement}
+            onCreateProfile={onCreatePppoeProfile}
+            onUpdateProfilePrice={onUpdatePppoeProfilePrice}
+            onCreateAccount={onCreatePppoeAccount}
+            onUpdateAccount={onUpdatePppoeAccount}
+            onSetAccountEnabled={onSetPppoeAccountEnabled}
+            onRenewAccount={onRenewPppoeAccount}
+            onStartRenewalPrompt={onStartPppoeRenewal}
+            onGetPaymentStatus={onGetPaymentStatus}
+          />}
+
           {showAnnouncements && <AdminAnnouncementsView
             announcements={announcements}
             backendConnected={backendConnected}
@@ -622,16 +672,17 @@ export function AdminBillingView({
               </div>
               <div className="admin-table-wrap">
                 <table className="console-table">
-                  <thead><tr><th>#</th><th>Phone Number</th><th>Amount</th><th>Package</th><th>Transaction ID</th><th>Status</th><th>Date & Time</th></tr></thead>
+                  <thead><tr><th>#</th><th>Phone Number</th><th>Amount</th><th>Package</th><th>Device</th><th>Transaction ID</th><th>Status</th><th>Date & Time</th></tr></thead>
                   <tbody>
                     {filteredTransactions.slice(0, 6).map((transaction, index) => (
                       <tr key={transaction.id}>
                         <td>{index + 1}</td><td>{transaction.phoneNumber}</td><td>{formatKsh(transaction.amountKsh)}</td><td>{transaction.planName}</td>
+                        <td>{transaction.deviceName || transaction.deviceMac || '—'}{transaction.deviceMacBound ? ' · bound' : ''}</td>
                         <td className="console-mono">{transaction.receiptCode}</td>
                         <td><span className={`console-status ${transaction.status}`}>{transaction.status}</span></td><td>{transaction.timestamp}</td>
                       </tr>
                     ))}
-                    {filteredTransactions.length === 0 && <tr><td colSpan={7} className="empty-table">{query.trim() ? 'No matching payments.' : 'No payment records yet.'}</td></tr>}
+                    {filteredTransactions.length === 0 && <tr><td colSpan={8} className="empty-table">{query.trim() ? 'No matching payments.' : 'No payment records yet.'}</td></tr>}
                   </tbody>
                 </table>
               </div>

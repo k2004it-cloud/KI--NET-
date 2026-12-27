@@ -85,11 +85,15 @@
     :local p6 [:find $rest5 "|"]
     :if ([:typeof $p6] = "nil") do={ :log error "K NET HotSpot sync: invalid rate limit field"; :return false }
     :local rateLimit [:pick $rest5 0 $p6]
-    :local clientMac [:pick $rest5 ($p6 + 1) [:len $rest5]]
-    :local p7 [:find $clientMac "|"]
-    :if ([:typeof $p7] = "nil") do={ :log error "K NET HotSpot sync: invalid access type field"; :return false }
-    :local accessType [:pick $clientMac ($p7 + 1) [:len $clientMac]]
-    :set clientMac [:pick $clientMac 0 $p7]
+    :local rest6 [:pick $rest5 ($p6 + 1) [:len $rest5]]
+    :local p7 [:find $rest6 "|"]
+    :if ([:typeof $p7] = "nil") do={ :log error "K NET HotSpot sync: invalid client MAC field"; :return false }
+    :local clientMac [:pick $rest6 0 $p7]
+    :local rest7 [:pick $rest6 ($p7 + 1) [:len $rest6]]
+    :local p8 [:find $rest7 "|"]
+    :if ([:typeof $p8] = "nil") do={ :log error "K NET HotSpot sync: invalid MAC binding field"; :return false }
+    :local bindMac [:pick $rest7 0 $p8]
+    :local accessType [:pick $rest7 ($p8 + 1) [:len $rest7]]
     :local profileName ("knet-" . [:pick $activationId 0 12])
 
     :local profileIds [/ip hotspot user profile find where name=$profileName]
@@ -113,19 +117,41 @@
     :local provisioned true
     :local userComment ("K NET " . $accessType . " " . $activationId)
     :do {
-        :if ([:len $userIds] = 0) do={
-            :if ($duration = "permanent") do={
-                /ip hotspot user add name=$username password=$password profile=$profileName comment=$userComment
-            } else={
-                /ip hotspot user add name=$username password=$password limit-uptime=$duration profile=$profileName comment=$userComment
+        :if ($bindMac = "true") do={
+            :if ([:len $userIds] > 0) do={
+                :local userId [:pick $userIds 0]
+                :local existingComment [/ip hotspot user get $userId comment]
+                :local existingMac [/ip hotspot user get $userId mac-address]
+                :local managedMarker [:find $existingComment "K NET payment "]
+                :if (([:typeof $managedMarker] = "nil") || ($existingMac != $clientMac)) do={
+                    :set provisioned false
+                } else={
+                    /ip hotspot active remove [find where user=$username]
+                    /ip hotspot user remove $userId
+                }
+            }
+            :if ($provisioned = true) do={
+                :if ($duration = "permanent") do={
+                    /ip hotspot user add name=$username password=$password mac-address=$clientMac profile=$profileName comment=$userComment
+                } else={
+                    /ip hotspot user add name=$username password=$password mac-address=$clientMac limit-uptime=$duration profile=$profileName comment=$userComment
+                }
             }
         } else={
-            :local userId [:pick $userIds 0]
-            :local existingComment [/ip hotspot user get $userId comment]
-            :if ($duration = "permanent") do={
-                /ip hotspot user set $userId password=$password limit-uptime=0s profile=$profileName disabled=no comment=$userComment
+            :if ([:len $userIds] = 0) do={
+                :if ($duration = "permanent") do={
+                    /ip hotspot user add name=$username password=$password profile=$profileName comment=$userComment
+                } else={
+                    /ip hotspot user add name=$username password=$password limit-uptime=$duration profile=$profileName comment=$userComment
+                }
             } else={
-                /ip hotspot user set $userId password=$password limit-uptime=$duration profile=$profileName disabled=no comment=$userComment
+                :local userId [:pick $userIds 0]
+                :local existingComment [/ip hotspot user get $userId comment]
+                :if ($duration = "permanent") do={
+                    /ip hotspot user set $userId password=$password limit-uptime=0s profile=$profileName disabled=no comment=$userComment
+                } else={
+                    /ip hotspot user set $userId password=$password limit-uptime=$duration profile=$profileName disabled=no comment=$userComment
+                }
             }
         }
     } on-error={
@@ -171,5 +197,132 @@
         :log warning "K NET HotSpot sync: no active session matched this paid account"
     }
     }
+
+    :local knetPppoeSync do={
+        :local apiUrl "https://ntzjqrqsliywvyzmqzpd.supabase.co/functions/v1/hotspot-router-sync"
+        :local routerToken "REPLACE_WITH_HOTSPOT_ROUTER_TOKEN"
+        :local supabaseKey "REPLACE_WITH_SUPABASE_PUBLISHABLE_KEY"
+        :local requestHeader ("apikey: " . $supabaseKey . ",x-router-token: " . $routerToken)
+
+        :local profileResponse [/tool fetch url=($apiUrl . "?action=claim-pppoe-profile") http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes]
+        :if (($profileResponse->"status") != "finished") do={
+            :log warning "K NET PPPoE sync: profile claim failed"
+            :return false
+        }
+        :local profileLine ($profileResponse->"data")
+        :if ($profileLine != "NONE") do={
+            :local p1 [:find $profileLine "|"]
+            :if ([:typeof $p1] = "nil") do={ :log error "K NET PPPoE sync: invalid profile response"; :return false }
+            :local profileId [:pick $profileLine 0 $p1]
+            :local profileRest [:pick $profileLine ($p1 + 1) [:len $profileLine]]
+            :local p2 [:find $profileRest "|"]
+            :if ([:typeof $p2] = "nil") do={ :log error "K NET PPPoE sync: invalid profile rate"; :return false }
+            :local profileName [:pick $profileRest 0 $p2]
+            :local rateLimit [:pick $profileRest ($p2 + 1) [:len $profileRest]]
+            :local profileComment ("K NET PPPoE profile " . $profileId)
+            :local profileIds [/ppp profile find where name=$profileName]
+            :local profileReady true
+            :do {
+                :if ([:len $profileIds] = 0) do={
+                    /ppp profile add name=$profileName rate-limit=$rateLimit only-one=yes comment=$profileComment
+                } else={
+                    :local currentProfile [:pick $profileIds 0]
+                    :local currentComment [/ppp profile get $currentProfile comment]
+                    :if ($currentComment = $profileComment) do={
+                        /ppp profile set $currentProfile rate-limit=$rateLimit only-one=yes
+                    } else={
+                        :set profileReady false
+                    }
+                }
+            } on-error={
+                :set profileReady false
+            }
+            :if ($profileReady = false) do={
+                :log error "K NET PPPoE sync: profile provisioning failed"
+                /tool fetch url=($apiUrl . "?action=pppoe-profile-fail&profile_id=" . $profileId . "&reason=profile_error") http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes
+                :return false
+            }
+            :local profileAck [/tool fetch url=($apiUrl . "?action=pppoe-profile-ready&profile_id=" . $profileId) http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes]
+            :if ((($profileAck->"status") != "finished") || (($profileAck->"data") != "OK")) do={
+                :log warning "K NET PPPoE sync: profile acknowledgement failed"
+                :return false
+            }
+        }
+
+        :local accountResponse [/tool fetch url=($apiUrl . "?action=claim-pppoe-account") http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes]
+        :if (($accountResponse->"status") != "finished") do={
+            :log warning "K NET PPPoE sync: account claim failed"
+            :return false
+        }
+        :local accountLine ($accountResponse->"data")
+        :if ($accountLine = "NONE") do={ :return false }
+        :local a1 [:find $accountLine "|"]
+        :if ([:typeof $a1] = "nil") do={ :log error "K NET PPPoE sync: invalid account response"; :return false }
+        :local accountId [:pick $accountLine 0 $a1]
+        :local accountRest1 [:pick $accountLine ($a1 + 1) [:len $accountLine]]
+        :local a2 [:find $accountRest1 "|"]
+        :if ([:typeof $a2] = "nil") do={ :log error "K NET PPPoE sync: invalid username"; :return false }
+        :local username [:pick $accountRest1 0 $a2]
+        :local accountRest2 [:pick $accountRest1 ($a2 + 1) [:len $accountRest1]]
+        :local a3 [:find $accountRest2 "|"]
+        :if ([:typeof $a3] = "nil") do={ :log error "K NET PPPoE sync: invalid password"; :return false }
+        :local password [:pick $accountRest2 0 $a3]
+        :local accountRest3 [:pick $accountRest2 ($a3 + 1) [:len $accountRest2]]
+        :local a4 [:find $accountRest3 "|"]
+        :if ([:typeof $a4] = "nil") do={ :log error "K NET PPPoE sync: invalid profile name"; :return false }
+        :local profileName [:pick $accountRest3 0 $a4]
+        :local enabled [:pick $accountRest3 ($a4 + 1) [:len $accountRest3]]
+        :local accountComment ("K NET PPPoE " . $accountId)
+        :local secretIds [/ppp secret find where name=$username]
+        :local managedSecretIds [/ppp secret find where comment=$accountComment]
+        :local accountReady true
+        :do {
+            :if ($enabled = "true") do={
+                :if ([:len $secretIds] > 0) do={
+                    :local requestedId [:pick $secretIds 0]
+                    :local requestedComment [/ppp secret get $requestedId comment]
+                    :if ($requestedComment != $accountComment) do={ :set accountReady false }
+                }
+                :if (($accountReady = true) && ([:len $managedSecretIds] > 0)) do={
+                    :local secretId [:pick $managedSecretIds 0]
+                    :local oldUsername [/ppp secret get $secretId name]
+                    :local oldPassword [/ppp secret get $secretId password]
+                    :local oldProfile [/ppp secret get $secretId profile]
+                    :local oldDisabled [/ppp secret get $secretId disabled]
+                    :if (($oldUsername != $username) || ($oldPassword != $password) || ($oldProfile != $profileName) || ($oldDisabled = true)) do={
+                        /ppp active remove [find where name=$oldUsername]
+                    }
+                    /ppp secret set $secretId name=$username password=$password profile=$profileName service=pppoe disabled=no
+                } else={
+                    :if (($accountReady = true) && ([:len $secretIds] = 0)) do={
+                    /ppp secret add name=$username password=$password profile=$profileName service=pppoe disabled=no comment=$accountComment
+                    } else={
+                        :if ($accountReady = true) do={ :set accountReady false }
+                    }
+                }
+            } else={
+                :if ([:len $managedSecretIds] > 0) do={
+                    :local secretId [:pick $managedSecretIds 0]
+                    :local oldUsername [/ppp secret get $secretId name]
+                    /ppp active remove [find where name=$oldUsername]
+                    /ppp secret set $secretId disabled=yes
+                }
+            }
+        } on-error={
+            :set accountReady false
+        }
+        :if ($accountReady = false) do={
+            :log error "K NET PPPoE sync: account provisioning failed"
+            /tool fetch url=($apiUrl . "?action=pppoe-account-fail&account_id=" . $accountId . "&reason=user_error") http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes
+            :return false
+        }
+        :local accountAck [/tool fetch url=($apiUrl . "?action=pppoe-account-ready&account_id=" . $accountId) http-method=get http-header-field=$requestHeader output=user as-value check-certificate=yes]
+        :if ((($accountAck->"status") != "finished") || (($accountAck->"data") != "OK")) do={
+            :log warning "K NET PPPoE sync: account acknowledgement failed"
+            :return false
+        }
+    }
+
     $knetSync
+    $knetPppoeSync
 }

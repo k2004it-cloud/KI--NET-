@@ -12,6 +12,7 @@
    npx supabase functions deploy redeem-voucher
    npx supabase functions deploy create-managed-customer
    npx supabase functions deploy manage-admin-accounts
+   npx supabase functions deploy manage-pppoe
    npx supabase functions deploy change-admin-password
    npx supabase functions deploy mpesa-stk-push --no-verify-jwt
    npx supabase functions deploy hotspot-router-sync --no-verify-jwt
@@ -49,7 +50,7 @@ The admin console's **Customers** menu creates managed customer accounts. Custom
 The payment confirmation and router activation are separate states. A successful Daraja callback creates a `payment_confirmed` access row. The router provisions the HotSpot user, reports `provisioning`, and the backend changes it to `activated` only after the router reports that the exact account appears in `/ip hotspot active` with its observed MAC address. A created HotSpot user alone is not a connected customer.
 
 1. Keep the existing Daraja production credentials and callback URL unchanged. For the approved Buy Goods setup, retain `MPESA_SHORTCODE` as the Safaricom-approved Store/Head Office shortcode, set `MPESA_PARTY_B` to the customer-facing Till `3579576`, and set `MPESA_SHORTCODE_TYPE=till`. The function uses the shortcode for `BusinessShortCode` and the STK password, and sends the Till as `PartyB` with `CustomerBuyGoodsOnline`. Do not put credentials in Vercel `VITE_` variables.
-2. Verify that the Supabase CLI is linked to the existing project before applying the new lifecycle migration. Apply the migration before deploying either function because the functions use its columns and claim RPC:
+2. Verify that the Supabase CLI is linked to the existing project before applying migrations. The TV/device migration (`20261227000200_tv_device_hotspot_payments.sql`) follows the PPPoE management migration (`20261227000100_pppoe_management.sql`). Apply the migrations before deploying either function because the functions use their columns and claim RPC:
 
    ```powershell
    npx supabase@latest migration list
@@ -74,6 +75,7 @@ The payment confirmation and router activation are separate states. A successful
    - In WinBox, back up the current HotSpot HTML directory, then upload both `login.html` and `alogin.html` from `supabase/mikrotik/hotspot-portal/` into the directory selected by **IP → Hotspot → Server Profiles → HTML Directory**. `login.html` passes the router-captured MAC/IP along with the CHAP handoff; `alogin.html` returns to the requested destination in the same tab after sign-in, avoiding the default page's pop-up-blocked redirect. Keep the existing `md5.js` and other default files.
    - In **IP → Hotspot → Walled Garden**, allow the exact Vercel domain and `ntzjqrqsliywvyzmqzpd.supabase.co` so unpaid devices can load the package page and start/check a payment.
    - Confirm the HotSpot server profile has `http-chap` enabled. The customer page uses the router's CHAP challenge; it never places the generated password in a URL.
+   - To support **Pay for TV / Device**, open **IP → Hotspot → Server Profiles**, select the profile used by the customer HotSpot server, and keep `http-chap` enabled while adding `mac` to **Login By**. Keep **MAC Auth Password** blank. Do not remove any login methods already in use. The sync creates a HotSpot user whose username is the entered MAC, has an empty password, and is restricted by RouterOS to that MAC; its profile allows one active device. Import the updated sync template after applying the TV/device migration. A MAC address can be copied or spoofed, so this is a convenience binding, not strong device identity. Test the TV's connection on an authorized router before offering it in production; this repository cannot confirm the live router's settings.
 7. Set `VITE_HOTSPOT_LOGIN_ORIGIN` in the Vercel Production environment to the router's HotSpot login origin and redeploy. Once payment is confirmed and the router has provisioned the account, the app auto-submits the CHAP sign-in for the device that opened the captive portal. With `http://login.knet.test`, the handoff is unencrypted and a browser warning may appear; use an HTTPS hostname with a browser-trusted certificate to avoid that warning. Keep the payment page open on the device being connected while approving the M-Pesa prompt on a phone. The router initiates outbound HTTPS polling, so no inbound port forwarding is needed. The router token is checked independently of the public Supabase key.
 
 ### End-to-end verification
@@ -86,6 +88,28 @@ Use an authorized sandbox setup or a controlled low-value production test with t
 4. For a temporarily offline router, duplicate callback, missing portal MAC, cancelled payment, disconnect/reconnect, expired package, or repeat purchase, verify payment is not charged again and no state is reported as connected without a recent active router session. Provisioning failures remain retryable and the confirmed payment stays recorded.
 
 RouterOS `limit-uptime` limits accumulated connected time, not wall-clock time since purchase. If the business sells packages that expire after a fixed calendar interval even while disconnected, that policy needs a separate expiry scheduler and should be defined before enabling those packages. No live MikroTik session or browsing test can be confirmed from this repository alone.
+
+## PPPoE profiles and customer accounts
+
+The admin console can create custom-speed MikroTik PPP profiles with either **Monthly** or **Unlimited** validity. Set a KSh 1–250,000 monthly price for Monthly profiles and save one unique M-Pesa phone number on each PPPoE account; Unlimited profiles do not have a renewal price. Monthly validity runs for 30 days from account creation or reassignment; Unlimited has no expiry. For any existing Monthly profiles without a price or accounts without a phone, set those values in the PPPoE admin view before offering renewals. Passwords are stored only in the service-role-protected `pppoe_accounts` table so the router can provision them; the admin list never returns saved passwords. Credentials are shown to the admin only when first issued or reset. Provide them to the customer privately after the account status changes to **Ready**.
+
+1. Apply the PPPoE management migration and deploy the authenticated admin function plus the updated router sync function:
+
+   ```powershell
+   npx supabase@latest db push
+   npx supabase@latest functions deploy manage-pppoe
+   npx supabase@latest functions deploy mpesa-stk-push --no-verify-jwt
+   npx supabase@latest functions deploy hotspot-router-sync --no-verify-jwt
+   ```
+2. Make a private copy of `supabase/mikrotik/paid-hotspot-sync-template.rsc`. Replace both token/key placeholders in that private copy with the existing `HOTSPOT_ROUTER_TOKEN` and Supabase publishable key, then back up the router script and scheduler before importing the updated template. Keep the edited copy private and never commit or share it. The revised sync provisions `/ppp profile` and `/ppp secret` records and keeps existing HotSpot sync behavior.
+3. Configure the MikroTik PPPoE server and bridge the customer-facing Ethernet ports into the server's PPPoE service interface. The app creates PPP profiles and customer secrets; it does not change router interfaces, bridge ports, IP pools, or enable the PPPoE server.
+4. In the admin console, open **Network management → PPPoE access**, create speed profiles with upload/download limits, and choose Monthly or Unlimited validity. Set the Monthly price, wait for the profile to show **Ready**, then create a PPPoE account manually with a username, password, registered M-Pesa phone, and assigned profile. The assigned profile enforces the account's speed and validity limits. Wait for the account to show **Ready** before sharing credentials.
+
+Admins can use **Send M-Pesa prompt** on a Monthly PPPoE account to send an STK request to its registered phone. Only an active administrator can initiate this prompt; the customer must approve it on their phone. Once the verified payment succeeds, the account receives 30 additional days (preserving any remaining time), is re-enabled, and is queued for router sync. A pending payment cannot be duplicated or have its account phone/profile changed before it settles. The admin can also use **Renew 30 days** for a manual administrative renewal; that action does not collect payment.
+
+The PPPoE **Ready** state confirms that a profile or account secret was synchronized to MikroTik; it does not mean the customer's router is connected. Expired Monthly accounts are disabled and their active PPP sessions disconnected when the router next polls. Customer PPPoE routers must be configured with the issued username/password and connected to a port bridged to the PPPoE server. Verify a new connection in **PPP → Active Connections** on MikroTik. The repository does not include access to the live router, so test the updated template on a controlled setup before relying on it in production.
+
+For a payment test, approve an STK request for a Monthly PPPoE account's registered phone. Confirm one `pppoe_renewal` transaction reaches `completed` with `pppoe_renewal_status = 'renewed'`, the account expiry gains 30 days, and the router sync re-enables it. Try a cancelled payment and a second request while one is pending; neither should renew or create a duplicate STK charge. Unlimited accounts must not create PPPoE renewal transactions.
 
 Restart Vite after editing `.env` so the app reads the updated settings.
 

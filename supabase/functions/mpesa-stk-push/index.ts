@@ -33,8 +33,42 @@ Deno.serve(async (request: Request) => {
 
   if (body.action === 'status') return handleStatus(service, body);
   if (body.action === 'reconnect-phone') return reconnectByPhone(request, service, serviceKey, body);
+  if (body.action !== 'initiate' && body.action !== 'pppoe-renewal') {
+    return json({ error: 'Unsupported payment action.' }, 400);
+  }
+  if (body.action === 'pppoe-renewal') {
+    const authorizationError = await authorizePppoeAdminPrompt(request, service);
+    if (authorizationError) return authorizationError;
+  }
   return startStkPush(request, service, projectUrl, serviceKey, body);
 });
+
+async function authorizePppoeAdminPrompt(
+  request: Request,
+  service: ReturnType<typeof createClient>,
+) {
+  const token = request.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!token) return json({ error: 'Administrator sign-in is required to send a PPPoE renewal prompt.' }, 401);
+
+  const { data: userResult, error: userError } = await service.auth.getUser(token);
+  if (userError || !userResult.user) {
+    return json({ error: 'Administrator sign-in is required to send a PPPoE renewal prompt.' }, 401);
+  }
+
+  const { data: profile, error: profileError } = await service
+    .from('profiles')
+    .select('role,must_change_password')
+    .eq('user_id', userResult.user.id)
+    .maybeSingle();
+  if (profileError) {
+    console.error('Could not verify PPPoE payment prompt administrator.', profileError.message);
+    return json({ error: 'Administrator access could not be verified.' }, 503);
+  }
+  if (!profile || !['admin', 'superadmin'].includes(profile.role) || profile.must_change_password) {
+    return json({ error: 'Only an active administrator can send a PPPoE renewal prompt.' }, 403);
+  }
+  return null;
+}
 
 async function reconnectByPhone(request: Request, service: ReturnType<typeof createClient>, serviceKey: string, body: JsonRecord) {
   const phone = normalizePhone(typeof body.phone === 'string' ? body.phone : '');
@@ -103,16 +137,26 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
     return json({ error: 'Set MPESA_PARTY_B to the PartyB value registered for this shortcode.' }, 503);
   }
 
+  const purchaseType = body.action === 'pppoe-renewal' ? 'pppoe_renewal' : 'wifi';
   const planId = typeof body.planId === 'string' ? body.planId.trim() : '';
   const phone = normalizePhone(typeof body.phone === 'string' ? body.phone : '');
   const rawClientMac = typeof body.clientMac === 'string' ? body.clientMac : '';
   const clientMac = normalizeMac(rawClientMac);
   const clientIp = normalizeIpv4(typeof body.clientIp === 'string' ? body.clientIp : '');
-  if (!/^[A-Za-z0-9_-]{1,40}$/.test(planId) || !phone) {
+  const bindMac = purchaseType === 'wifi' && body.bindMac === true;
+  const rawDeviceName = typeof body.deviceName === 'string' ? body.deviceName.trim() : '';
+  const deviceName = rawDeviceName || null;
+  if ((purchaseType === 'wifi' && !/^[A-Za-z0-9_-]{1,40}$/.test(planId)) || !phone) {
     return json({ error: 'Choose a valid package and enter a valid Kenyan M-Pesa number.' }, 400);
   }
   if (rawClientMac && !clientMac) {
     return json({ error: 'The HotSpot device address is invalid. Reopen the Wi-Fi portal and try again.' }, 400);
+  }
+  if (bindMac && !clientMac) {
+    return json({ error: 'Enter the TV or device MAC address before paying.' }, 400);
+  }
+  if (rawDeviceName && (rawDeviceName.length > 40 || /[\u0000-\u001f|]/.test(rawDeviceName))) {
+    return json({ error: 'Device name must be 1-40 characters and cannot contain control characters or |.' }, 400);
   }
 
   const originIp = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
@@ -136,14 +180,83 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
   }
   if (!allowed || !phoneAllowed) return json({ error: 'Too many payment attempts. Please try again in 15 minutes.' }, 429);
 
-  const { data: plan, error: planError } = await service
-    .from('wifi_plans')
-    .select('id,name,price_ksh,is_active,duration_hours,device_limit,downlink_mbps,uplink_mbps')
-    .eq('id', planId)
-    .eq('is_active', true)
-    .maybeSingle();
-  if (planError || !plan || !Number.isInteger(plan.price_ksh) || plan.price_ksh < 1) {
-    return json({ error: 'That package is unavailable. Refresh the page and choose another.' }, 400);
+  let plan: {
+    id: string;
+    name: string;
+    price_ksh: number;
+    duration_hours: number;
+    device_limit: number;
+    downlink_mbps: number;
+    uplink_mbps: number;
+  } | null = null;
+  let pppoeAccount: { id: string; profile_id: string } | null = null;
+  let pppoeProfile: { id: string; name: string; package_type: string; monthly_price_ksh: number | null } | null = null;
+  if (purchaseType === 'wifi') {
+    const { data, error } = await service
+      .from('wifi_plans')
+      .select('id,name,price_ksh,is_active,duration_hours,device_limit,downlink_mbps,uplink_mbps')
+      .eq('id', planId)
+      .eq('is_active', true)
+      .maybeSingle();
+    if (error || !data || !Number.isInteger(data.price_ksh) || data.price_ksh < 1) {
+      return json({ error: 'That package is unavailable. Refresh the page and choose another.' }, 400);
+    }
+    plan = data;
+  } else {
+    const { data: account, error: accountError } = await service
+      .from('pppoe_accounts')
+      .select('id,profile_id')
+      .eq('phone_number', `+${phone}`)
+      .maybeSingle();
+    if (accountError) {
+      console.error('Could not look up the PPPoE renewal account.', accountError.message);
+      return json({ error: 'PPPoE renewal is temporarily unavailable.' }, 503);
+    }
+    if (!account) return json({ error: 'No PPPoE account is registered to this phone number.' }, 404);
+    const { data: profile, error: profileError } = await service
+      .from('pppoe_profiles')
+      .select('id,name,package_type,monthly_price_ksh')
+      .eq('id', account.profile_id)
+      .maybeSingle();
+    if (profileError) {
+      console.error('Could not load the PPPoE renewal profile.', profileError.message);
+      return json({ error: 'PPPoE renewal is temporarily unavailable.' }, 503);
+    }
+    if (!profile || profile.package_type !== 'monthly') {
+      return json({ error: 'Only Monthly PPPoE accounts can be renewed through M-Pesa.' }, 409);
+    }
+    if (!Number.isInteger(profile.monthly_price_ksh) || !profile.monthly_price_ksh || profile.monthly_price_ksh < 1) {
+      return json({ error: 'This Monthly PPPoE profile has no valid price set. Contact K NET support.' }, 409);
+    }
+    pppoeAccount = account;
+    pppoeProfile = profile;
+  }
+
+  const amountKsh = plan?.price_ksh ?? pppoeProfile?.monthly_price_ksh;
+  if (typeof amountKsh !== 'number' || !Number.isInteger(amountKsh) || amountKsh < 1) {
+    return json({ error: 'Could not verify the payment amount.' }, 503);
+  }
+  const planName = plan?.name ?? `${pppoeProfile?.name ?? 'PPPoE'} PPPoE monthly renewal`;
+  if (pppoeAccount) {
+    const { data: pendingPayment, error: pendingError } = await service.from('transactions')
+      .select('receipt_code,plan_name,amount_ksh')
+      .eq('pppoe_account_id', pppoeAccount.id)
+      .eq('purchase_type', 'pppoe_renewal')
+      .eq('status', 'processing')
+      .maybeSingle();
+    if (pendingError) {
+      console.error('Could not check for a pending PPPoE payment.', pendingError.message);
+      return json({ error: 'PPPoE renewal is temporarily unavailable.' }, 503);
+    }
+    if (pendingPayment) {
+      return json({
+        receiptCode: pendingPayment.receipt_code,
+        status: 'processing',
+        message: 'A PPPoE renewal payment is already pending. Use this reference and do not request another payment.',
+        planName: pendingPayment.plan_name,
+        amountKsh: pendingPayment.amount_ksh,
+      }, 200);
+    }
   }
 
   const receiptCode = randomCode();
@@ -153,22 +266,46 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
     .insert({
       receipt_code: receiptCode,
       phone_number: `+${phone}`,
-      subscriber_name: 'Hotspot customer',
-      plan_id: plan.id,
-      plan_name: plan.name,
-      amount_ksh: plan.price_ksh,
-      plan_duration_hours: plan.duration_hours,
-      plan_device_limit: plan.device_limit,
-      plan_downlink_mbps: plan.downlink_mbps,
-      plan_uplink_mbps: plan.uplink_mbps,
+      subscriber_name: pppoeAccount ? 'PPPoE customer' : 'Hotspot customer',
+      plan_id: plan?.id ?? null,
+      plan_name: planName,
+      amount_ksh: amountKsh,
+      ...(plan ? {
+        plan_duration_hours: plan.duration_hours,
+        plan_device_limit: bindMac ? 1 : plan.device_limit,
+        plan_downlink_mbps: plan.downlink_mbps,
+        plan_uplink_mbps: plan.uplink_mbps,
+      } : {}),
+      hotspot_bind_mac: bindMac,
+      hotspot_device_name: bindMac ? deviceName : null,
+      purchase_type: purchaseType,
+      pppoe_account_id: pppoeAccount?.id ?? null,
+      pppoe_profile_id: pppoeProfile?.id ?? null,
       status: 'processing',
       callback_token: callbackToken,
-      hotspot_client_mac: clientMac,
-      hotspot_client_ip: clientIp,
+      hotspot_client_mac: purchaseType === 'wifi' ? clientMac : null,
+      hotspot_client_ip: purchaseType === 'wifi' ? clientIp : null,
     })
     .select('id')
     .single();
   if (insertError || !transaction) {
+    if (insertError?.code === '23505' && pppoeAccount) {
+      const { data: pendingPayment } = await service.from('transactions')
+        .select('receipt_code,plan_name,amount_ksh')
+        .eq('pppoe_account_id', pppoeAccount.id)
+        .eq('purchase_type', 'pppoe_renewal')
+        .eq('status', 'processing')
+        .maybeSingle();
+      if (pendingPayment) {
+        return json({
+          receiptCode: pendingPayment.receipt_code,
+          status: 'processing',
+          message: 'A PPPoE renewal payment is already pending. Use this reference and do not request another payment.',
+          planName: pendingPayment.plan_name,
+          amountKsh: pendingPayment.amount_ksh,
+        }, 200);
+      }
+    }
     console.error('Could not create M-Pesa transaction.', insertError?.message);
     return json({ error: 'Could not start payment. Please try again.' }, 503);
   }
@@ -196,13 +333,13 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
         Password: btoa(`${shortcode}${passkey}${timestamp}`),
         Timestamp: timestamp,
         TransactionType: transactionType,
-        Amount: plan.price_ksh,
+        Amount: amountKsh,
         PartyA: phone,
         PartyB: partyB,
         PhoneNumber: phone,
         CallBackURL: callbackUrl.toString(),
         AccountReference: receiptCode,
-        TransactionDesc: `${plan.name} Wi-Fi package`,
+        TransactionDesc: plan ? `${plan.name} Wi-Fi package` : 'K NET PPPoE monthly renewal',
       }),
     });
     const stkData = await stkResponse.json();
@@ -224,6 +361,8 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
       receiptCode,
       status: 'processing',
       message: 'Payment request sent. Check your phone and approve it using your M-Pesa PIN.',
+      planName,
+      amountKsh,
     }, 200);
   } catch (error) {
     await service.from('transactions').update({ status: 'failed' }).eq('id', transaction.id).eq('status', 'processing');
@@ -313,7 +452,7 @@ async function handleStatus(service: ReturnType<typeof createClient>, body: Json
   const receiptCode = typeof body.receiptCode === 'string' ? body.receiptCode.trim().toUpperCase() : '';
   if (!/^[A-Z0-9]{10}$/.test(receiptCode)) return json({ error: 'Payment reference is invalid.' }, 400);
   const { data, error } = await service.from('transactions')
-    .select('id,receipt_code,status,provider_receipt_number,provider_checkout_id,plan_name,amount_ksh')
+    .select('id,receipt_code,status,provider_receipt_number,provider_checkout_id,plan_name,amount_ksh,purchase_type,pppoe_renewal_status')
     .eq('receipt_code', receiptCode)
     .maybeSingle();
   if (error || !data) return json({ error: 'Payment was not found.' }, 404);
@@ -329,7 +468,7 @@ async function handleStatus(service: ReturnType<typeof createClient>, body: Json
   let refreshed = data;
   if (data.status === 'processing') {
     const { data: latest, error: refreshError } = await service.from('transactions')
-      .select('id,receipt_code,status,provider_receipt_number,provider_checkout_id,plan_name,amount_ksh')
+      .select('id,receipt_code,status,provider_receipt_number,provider_checkout_id,plan_name,amount_ksh,purchase_type,pppoe_renewal_status')
       .eq('receipt_code', receiptCode)
       .maybeSingle();
     if (!refreshError && latest) refreshed = latest;
@@ -341,11 +480,14 @@ async function handleStatus(service: ReturnType<typeof createClient>, body: Json
     password: string;
     routerUserReady: boolean;
     failureReason: string | null;
+    deviceName: string | null;
+    deviceMac: string | null;
+    bindMac: boolean;
   } | null = null;
-  if (refreshed.status === 'completed') {
+  if (refreshed.status === 'completed' && refreshed.purchase_type === 'wifi') {
     paymentConfirmation = 'confirmed';
     const { data: access, error: accessError } = await service.from('hotspot_access')
-      .select('username,password,status,router_user_ready_at,last_error,session_active,session_checked_at,duration_hours,activated_at')
+      .select('username,password,status,router_user_ready_at,last_error,session_active,session_checked_at,duration_hours,activated_at,device_name,client_mac,bind_mac')
       .eq('transaction_id', refreshed.id)
       .maybeSingle();
     if (accessError) {
@@ -361,6 +503,9 @@ async function handleStatus(service: ReturnType<typeof createClient>, body: Json
           password: access.password,
           routerUserReady: Boolean(access.router_user_ready_at),
           failureReason: access.last_error,
+          deviceName: access.device_name,
+          deviceMac: access.client_mac,
+          bindMac: Boolean(access.bind_mac),
           sessionActive: Boolean(access.session_active && sessionCheckIsFresh),
           sessionCheckedAt: typeof checkedAt === 'string' ? checkedAt : null,
           durationHours: access.duration_hours,
@@ -379,6 +524,8 @@ async function handleStatus(service: ReturnType<typeof createClient>, body: Json
     mpesaReceipt: refreshed.provider_receipt_number,
     planName: refreshed.plan_name,
     amountKsh: refreshed.amount_ksh,
+    purchaseType: refreshed.purchase_type,
+    pppoeRenewalStatus: refreshed.pppoe_renewal_status,
     hotspotAccess,
   }, 200);
 }

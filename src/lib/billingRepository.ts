@@ -20,6 +20,9 @@ interface TransactionRow {
   plan_name: string;
   amount_ksh: number;
   status: MpesaTransaction['status'];
+  hotspot_device_name?: string | null;
+  hotspot_client_mac?: string | null;
+  hotspot_bind_mac?: boolean;
   created_at: string;
 }
 
@@ -85,6 +88,9 @@ function mapTransaction(row: TransactionRow): MpesaTransaction {
     amountKsh: row.amount_ksh,
     timestamp: localTimestamp(row.created_at),
     status: row.status,
+    deviceName: row.hotspot_bind_mac ? row.hotspot_device_name ?? null : null,
+    deviceMac: row.hotspot_bind_mac ? row.hotspot_client_mac ?? null : null,
+    deviceMacBound: Boolean(row.hotspot_bind_mac),
   };
 }
 
