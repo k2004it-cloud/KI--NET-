@@ -34,10 +34,16 @@ Deno.serve(async (request: Request) => {
 
   let username: string;
   let password: string;
+  let customerName: string;
+  let phoneNumber: string;
+  let customerReference: string;
   try {
     const body = await request.json();
     username = typeof body?.username === 'string' ? body.username.trim().toLowerCase() : '';
     password = typeof body?.password === 'string' ? body.password : '';
+    customerName = typeof body?.customerName === 'string' ? body.customerName.trim() : '';
+    phoneNumber = typeof body?.phoneNumber === 'string' ? body.phoneNumber.trim() : '';
+    customerReference = typeof body?.customerReference === 'string' ? body.customerReference.trim() : '';
   } catch {
     return json({ error: 'Invalid request body.' }, 400);
   }
@@ -47,6 +53,18 @@ Deno.serve(async (request: Request) => {
   }
   if (password.length < 8 || password.length > 72) {
     return json({ error: 'Password must contain 8-72 characters.' }, 400);
+  }
+  if (phoneNumber && !/^(\+254|0)[17][0-9]{8}$/.test(phoneNumber.replace(/\s/g, ''))) {
+    return json({ error: 'Enter a valid Kenyan contact number.' }, 400);
+  }
+
+  if (customerReference) {
+    const { data: existingReference } = await service.from('profiles')
+      .select('user_id')
+      .eq('customer_reference', customerReference)
+      .limit(1)
+      .maybeSingle();
+    if (existingReference) return json({ error: 'This customer reference is already in use.' }, 409);
   }
 
   const email = `${username}@customers.k-net.invalid`;
@@ -65,7 +83,17 @@ Deno.serve(async (request: Request) => {
 
   const { data: account, error: updateError } = await service
     .from('profiles')
-    .update({ username, account_type: 'managed', role: 'customer' })
+    .update({
+      username,
+      account_type: 'managed',
+      role: 'customer',
+      customer_name: customerName || null,
+      phone_number: phoneNumber || null,
+      customer_reference: customerReference || null,
+      account_status: 'active',
+      assigned_package: '10 Mbps Managed Wi-Fi',
+      must_change_password: true,
+    })
     .eq('user_id', created.user.id)
     .select('user_id,username,account_type,role,created_at')
     .single();
@@ -88,6 +116,17 @@ Deno.serve(async (request: Request) => {
     console.error('Could not queue managed HotSpot access.', accessError.message);
     return json({ error: 'Could not set up this customer’s Wi-Fi access.' }, 500);
   }
+
+  await service.from('admin_audit_log').insert({
+    actor_user_id: callerData.user.id,
+    action: 'managed_customer_created',
+    target_user_id: created.user.id,
+    details: {
+      username,
+      customer_name: customerName || null,
+      customer_reference: customerReference || null,
+    },
+  });
 
   return json(account, 201);
 });

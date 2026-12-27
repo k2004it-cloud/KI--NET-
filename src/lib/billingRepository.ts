@@ -1,8 +1,15 @@
 import type {
   CustomerAnnouncement,
   CustomerReceipt,
+  AdminDashboardAnalytics,
+  AdminDashboardActivity,
+  AdminDashboardTrendPoint,
+  DashboardTrendPeriod,
+  IspOperationsData,
   ManagedCustomerAccount,
   ManagedCustomerAccountAction,
+  ManagedCustomerCreateInput,
+  ManagedCustomerUpdateInput,
   MpesaTransaction,
   VoucherCodeRecord,
   WifiTierPlan,
@@ -75,6 +82,49 @@ export interface AdminRouterSummary {
   pendingAccess: number;
   retryRequired: number;
   latestSessionCheck: string | null;
+}
+
+interface AdminDashboardAnalyticsRow {
+  generated_at: string;
+  metrics: {
+    total_customer_accounts: number;
+    active_customer_accounts: number;
+    suspended_or_revoked_accounts: number;
+    connected_customers: number;
+    pending_mpesa_payments: number;
+    completed_payments: number;
+    revenue_collected_ksh: number;
+    active_vouchers: number;
+  };
+  network: {
+    availability: AdminDashboardAnalytics['network']['availability'];
+    connected_sessions: number;
+    connected_customers: number;
+    paid_hotspot_sessions: number;
+    managed_hotspot_sessions: number;
+    pending_provisioning: number;
+    retry_required: number;
+    active_pppoe_accounts: number;
+    latest_session_check: string | null;
+  };
+  trends: Record<DashboardTrendPeriod, Array<{
+    bucket: string;
+    label: string;
+    revenue_ksh: number;
+    registrations: number;
+  }>>;
+  payment_distribution: Array<{
+    category: string;
+    transaction_count: number;
+    revenue_ksh: number;
+  }>;
+  recent_activities: Array<{
+    id: string;
+    occurred_at: string;
+    kind: AdminDashboardActivity['kind'];
+    title: string;
+    description: string;
+  }>;
 }
 
 function localTimestamp(value: string) {
@@ -176,6 +226,139 @@ export async function loadAdminRouterSummary(): Promise<AdminRouterSummary> {
     pendingAccess: Number(row?.pending_access ?? 0),
     retryRequired: Number(row?.retry_required ?? 0),
     latestSessionCheck: typeof row?.latest_session_check === 'string' ? row.latest_session_check : null,
+  };
+}
+
+export async function loadAdminDashboardAnalytics(): Promise<AdminDashboardAnalytics> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { data, error } = await supabase.rpc('get_admin_dashboard_analytics');
+  if (error) throw error;
+  if (!data || typeof data !== 'object') throw new Error('Dashboard analytics are unavailable.');
+
+  const row = data as AdminDashboardAnalyticsRow;
+  if (!row.metrics || !row.network || !row.trends) throw new Error('Dashboard analytics returned an invalid response.');
+  const mapTrend = (period: DashboardTrendPeriod): AdminDashboardTrendPoint[] => (row.trends[period] ?? []).map((point) => ({
+    bucket: point.bucket,
+    label: point.label,
+    revenueKsh: Number(point.revenue_ksh),
+    registrations: Number(point.registrations),
+  }));
+  return {
+    generatedAt: row.generated_at,
+    metrics: {
+      totalCustomerAccounts: Number(row.metrics.total_customer_accounts),
+      activeCustomerAccounts: Number(row.metrics.active_customer_accounts),
+      suspendedOrRevokedAccounts: Number(row.metrics.suspended_or_revoked_accounts),
+      connectedCustomers: Number(row.metrics.connected_customers),
+      pendingMpesaPayments: Number(row.metrics.pending_mpesa_payments),
+      completedPayments: Number(row.metrics.completed_payments),
+      revenueCollectedKsh: Number(row.metrics.revenue_collected_ksh),
+      activeVouchers: Number(row.metrics.active_vouchers),
+    },
+    network: {
+      availability: row.network.availability,
+      connectedSessions: Number(row.network.connected_sessions),
+      connectedCustomers: Number(row.network.connected_customers),
+      paidHotspotSessions: Number(row.network.paid_hotspot_sessions),
+      managedHotspotSessions: Number(row.network.managed_hotspot_sessions),
+      pendingProvisioning: Number(row.network.pending_provisioning),
+      retryRequired: Number(row.network.retry_required),
+      activePppoeAccounts: Number(row.network.active_pppoe_accounts),
+      latestSessionCheck: row.network.latest_session_check,
+    },
+    trends: {
+      daily: mapTrend('daily'),
+      weekly: mapTrend('weekly'),
+      monthly: mapTrend('monthly'),
+    },
+    paymentDistribution: (row.payment_distribution ?? []).map((item) => ({
+      category: item.category,
+      transactionCount: Number(item.transaction_count),
+      revenueKsh: Number(item.revenue_ksh),
+    })),
+    recentActivities: (row.recent_activities ?? []).map((activity) => ({
+      id: activity.id,
+      occurredAt: activity.occurred_at,
+      kind: activity.kind,
+      title: activity.title,
+      description: activity.description,
+    })),
+  };
+}
+
+export async function loadIspOperations(): Promise<IspOperationsData> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { data, error } = await supabase.rpc('get_isp_operations');
+  if (error) throw error;
+  if (!data || typeof data !== 'object') throw new Error('ISP operations data is unavailable.');
+  const row = data as {
+    generated_at: string;
+    reconciliation: Array<Record<string, unknown>>;
+    voucher_analytics: Record<string, unknown>;
+    voucher_usage: Array<Record<string, unknown>>;
+    pppoe_sessions: Array<Record<string, unknown>>;
+    network_alerts: Array<Record<string, unknown>>;
+    activity: Array<Record<string, unknown>>;
+  };
+  return {
+    generatedAt: row.generated_at,
+    reconciliation: (row.reconciliation ?? []).map((item) => ({
+      id: String(item.id),
+      receiptCode: String(item.receipt_code),
+      providerReceiptNumber: typeof item.provider_receipt_number === 'string' ? item.provider_receipt_number : null,
+      phoneNumber: String(item.phone_number),
+      subscriberName: String(item.subscriber_name),
+      planName: String(item.plan_name),
+      amountKsh: Number(item.amount_ksh),
+      status: item.status as 'processing' | 'completed' | 'failed',
+      createdAt: String(item.created_at),
+      confirmedAt: typeof item.confirmed_at === 'string' ? item.confirmed_at : null,
+    })),
+    voucherAnalytics: {
+      generated: Number(row.voucher_analytics?.generated ?? 0),
+      redeemed: Number(row.voucher_analytics?.redeemed ?? 0),
+      unused: Number(row.voucher_analytics?.unused ?? 0),
+      expired: Number(row.voucher_analytics?.expired ?? 0),
+      revenueKsh: Number(row.voucher_analytics?.revenue_ksh ?? 0),
+    },
+    voucherUsage: (row.voucher_usage ?? []).map((item) => ({
+      id: String(item.id),
+      voucherCode: String(item.voucher_code),
+      redeemedAt: String(item.redeemed_at),
+    })),
+    pppoeSessions: (row.pppoe_sessions ?? []).map((item) => ({
+      id: String(item.id),
+      accountId: typeof item.account_id === 'string' ? item.account_id : null,
+      username: String(item.username),
+      assignedIp: typeof item.assigned_ip === 'string' ? item.assigned_ip : null,
+      connectedAt: typeof item.connected_at === 'string' ? item.connected_at : null,
+      disconnectedAt: typeof item.disconnected_at === 'string' ? item.disconnected_at : null,
+      durationSeconds: item.duration_seconds == null ? null : Number(item.duration_seconds),
+      uploadBytes: Number(item.upload_bytes),
+      downloadBytes: Number(item.download_bytes),
+      sessionStatus: item.session_status as IspOperationsData['pppoeSessions'][number]['sessionStatus'],
+      lastSeenAt: typeof item.last_seen_at === 'string' ? item.last_seen_at : null,
+    })),
+    networkAlerts: (row.network_alerts ?? []).map((item) => ({
+      id: String(item.id),
+      category: String(item.category),
+      severity: item.severity as 'info' | 'warning' | 'critical',
+      title: String(item.title),
+      description: String(item.description),
+      source: String(item.source),
+      resolutionStatus: item.resolution_status as 'open' | 'investigating' | 'resolved',
+      detectedAt: String(item.detected_at),
+      resolvedAt: typeof item.resolved_at === 'string' ? item.resolved_at : null,
+    })),
+    activity: (row.activity ?? []).map((item) => ({
+      id: String(item.id),
+      actorUserId: typeof item.actor_user_id === 'string' ? item.actor_user_id : null,
+      targetUserId: typeof item.target_user_id === 'string' ? item.target_user_id : null,
+      action: String(item.action),
+      severity: item.severity as 'info' | 'warning' | 'critical',
+      details: item.details && typeof item.details === 'object' ? item.details as Record<string, unknown> : {},
+      createdAt: String(item.created_at),
+    })),
   };
 }
 
@@ -281,6 +464,13 @@ export async function loadManagedCustomerAccounts(): Promise<ManagedCustomerAcco
     created_at: string;
     access_status: ManagedCustomerAccount['accessStatus'];
     delete_requested: boolean;
+    customer_name?: string | null;
+    phone_number?: string | null;
+    customer_reference?: string | null;
+    account_status?: 'active' | 'suspended';
+    assigned_package?: string | null;
+    last_activity?: string | null;
+    session_checked_at?: string | null;
   }[] | undefined;
   if (!accounts) throw new Error('Managed customer accounts could not be loaded.');
   return accounts.map((row) => ({
@@ -289,13 +479,20 @@ export async function loadManagedCustomerAccounts(): Promise<ManagedCustomerAcco
     createdAt: localTimestamp(row.created_at),
     accessStatus: row.access_status,
     deleteRequested: row.delete_requested,
+    customerName: row.customer_name ?? '',
+    phoneNumber: row.phone_number ?? '',
+    customerReference: row.customer_reference ?? '',
+    accountStatus: row.account_status ?? 'active',
+    assignedPackage: row.assigned_package ?? '10 Mbps Managed Wi-Fi',
+    lastActivity: row.last_activity ?? row.session_checked_at ?? null,
+    lastSessionCheck: row.session_checked_at ?? null,
   }));
 }
 
-export async function createManagedCustomerAccount(username: string, password: string): Promise<ManagedCustomerAccount> {
+export async function createManagedCustomerAccount(input: ManagedCustomerCreateInput): Promise<ManagedCustomerAccount> {
   if (!supabase) throw new Error('Supabase is not configured.');
   const { data, error } = await supabase.functions.invoke('create-managed-customer', {
-    body: { username, password },
+    body: input,
   });
   if (error) await throwFunctionError(error, 'Could not create this customer account.');
   return {
@@ -304,13 +501,24 @@ export async function createManagedCustomerAccount(username: string, password: s
     createdAt: localTimestamp(data.created_at),
     accessStatus: 'payment_confirmed',
     deleteRequested: false,
+    customerName: input.customerName ?? '',
+    phoneNumber: input.phoneNumber ?? '',
+    customerReference: input.customerReference ?? '',
+    accountStatus: 'active',
+    assignedPackage: '10 Mbps Managed Wi-Fi',
+    lastActivity: null,
+    lastSessionCheck: null,
   };
 }
 
-export async function manageManagedCustomerWifi(userId: string, action: ManagedCustomerAccountAction): Promise<void> {
+export async function manageManagedCustomerWifi(
+  userId: string,
+  action: ManagedCustomerAccountAction,
+  payload?: ManagedCustomerUpdateInput & { password?: string },
+): Promise<void> {
   if (!supabase) throw new Error('Supabase is not configured.');
   const { data, error } = await supabase.functions.invoke('revoke-managed-hotspot', {
-    body: { action, userId },
+    body: { action, userId, ...payload },
   });
   if (error) await throwFunctionError(error, 'The managed account action could not be completed.');
   if (data?.error) throw new Error(data.error);

@@ -20,19 +20,22 @@ import {
   Ticket,
   UserPlus,
   Users,
-  WalletCards,
   Wifi,
   X,
 } from 'lucide-react';
 import type {
+  AdminDashboardAnalytics,
   ManagedCustomerAccount,
   ManagedCustomerAccountAction,
+  ManagedCustomerCreateInput,
+  ManagedCustomerUpdateInput,
   CustomerAnnouncement,
   MpesaTransaction,
   VoucherCodeRecord,
   PppoeAccount,
   PppoePackageType,
   PppoeProfile,
+  IspOperationsData,
   WifiTierPlan,
 } from '../types/aura';
 import type { AdminAccount } from '../lib/adminRepository';
@@ -46,6 +49,8 @@ import { AdminAccountManagementPanel } from './AdminAccountManagementPanel';
 import { AdminPwaInstallButton } from './AdminPwaInstallButton';
 import { AdminAnnouncementsView } from './AdminAnnouncementsView';
 import { PppoeManagementView } from './PppoeManagementView';
+import { AdminDashboardAnalyticsView } from './AdminDashboardAnalytics';
+import { IspOperationsView } from './IspOperationsView';
 
 interface AdminBillingViewProps {
   transactions: MpesaTransaction[];
@@ -60,12 +65,23 @@ interface AdminBillingViewProps {
   adminAccounts: AdminAccount[];
   announcements: CustomerAnnouncement[];
   routerSummary: AdminRouterSummary | null;
+  dashboardAnalytics: AdminDashboardAnalytics | null;
+  dashboardAnalyticsLoading: boolean;
+  dashboardAnalyticsError: string | null;
+  ispOperations: IspOperationsData | null;
+  ispOperationsLoading: boolean;
+  ispOperationsError: string | null;
+  onRetryIspOperations: () => Promise<void>;
   backendConnected: boolean;
   onSavePlan: (plan: WifiTierPlan) => Promise<void>;
   onRemovePlan: (planId: string) => Promise<void>;
   onCreateVoucher: (voucher: VoucherCodeRecord) => Promise<void>;
-  onCreateCustomerAccount: (username: string, password: string) => Promise<void>;
-  onManagedAccountAction: (userId: string, action: ManagedCustomerAccountAction) => Promise<void>;
+  onCreateCustomerAccount: (input: ManagedCustomerCreateInput) => Promise<void>;
+  onManagedAccountAction: (
+    userId: string,
+    action: ManagedCustomerAccountAction,
+    payload?: ManagedCustomerUpdateInput & { password?: string },
+  ) => Promise<void>;
   onLoadPppoeManagement: () => Promise<unknown>;
   onCreatePppoeProfile: (name: string, uploadMbps: number, downloadMbps: number, packageType: PppoePackageType, monthlyPriceKsh: number | null) => Promise<PppoeProfile>;
   onUpdatePppoeProfilePrice: (profileId: string, monthlyPriceKsh: number) => Promise<PppoeProfile>;
@@ -83,6 +99,7 @@ interface AdminBillingViewProps {
   onSetAnnouncementPublished: (id: string, isPublished: boolean) => Promise<void>;
   onDeleteAnnouncement: (id: string) => Promise<void>;
   onRefreshRouterSummary: () => Promise<void>;
+  onRetryDashboardAnalytics: () => Promise<void>;
   onSignOut: () => Promise<void>;
 }
 
@@ -123,6 +140,7 @@ const navGroups = [
     title: 'Reports & analytics',
     items: [
       { id: 'reports', label: 'Reports', icon: ReceiptText, target: 'reports' },
+      { id: 'isp-operations', label: 'ISP operations', icon: Activity, target: 'isp-operations' },
     ],
   },
   {
@@ -183,6 +201,12 @@ export function AdminBillingView({
   adminAccounts,
   announcements,
   routerSummary,
+  dashboardAnalytics,
+  dashboardAnalyticsLoading,
+  dashboardAnalyticsError,
+  ispOperations,
+  ispOperationsLoading,
+  ispOperationsError,
   backendConnected,
   onSavePlan,
   onRemovePlan,
@@ -206,6 +230,8 @@ export function AdminBillingView({
   onSetAnnouncementPublished,
   onDeleteAnnouncement,
   onRefreshRouterSummary,
+  onRetryDashboardAnalytics,
+  onRetryIspOperations,
   onSignOut,
 }: AdminBillingViewProps) {
   const [query, setQuery] = useState('');
@@ -218,12 +244,8 @@ export function AdminBillingView({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
-  const [chartRange, setChartRange] = useState<7 | 30 | 90>(30);
   const [routerStatusBusy, setRouterStatusBusy] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const settledAmount = transactions
-    .filter((transaction) => transaction.status === 'completed')
-    .reduce((total, transaction) => total + transaction.amountKsh, 0);
   const activeVoucherCount = vouchers.filter((voucher) => voucher.status === 'available').length;
   const pendingCount = transactions.filter((transaction) => transaction.status === 'processing').length;
   const filteredTransactions = useMemo(() => {
@@ -234,35 +256,6 @@ export function AdminBillingView({
         .some((value) => value.toLowerCase().includes(normalizedQuery)),
     );
   }, [query, transactions]);
-  const todayKey = new Intl.DateTimeFormat('sv-SE').format(now);
-  const revenueToday = transactions
-    .filter((transaction) => transaction.status === 'completed' && transaction.timestamp.startsWith(todayKey))
-    .reduce((total, transaction) => total + transaction.amountKsh, 0);
-  const dailyRevenue = useMemo(() => {
-    const today = new Date(`${todayKey}T12:00:00+03:00`);
-    const days = Array.from({ length: chartRange }, (_, index) => {
-      const day = new Date(today);
-      day.setDate(day.getDate() - (chartRange - index - 1));
-      return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Nairobi' }).format(day);
-    });
-    const totals = new Map(days.map((day) => [day, 0]));
-    transactions.forEach((transaction) => {
-      const day = transaction.timestamp.slice(0, 10);
-      if (transaction.status === 'completed' && totals.has(day)) {
-        totals.set(day, (totals.get(day) ?? 0) + transaction.amountKsh);
-      }
-    });
-    return days.map((day) => ({ day, amount: totals.get(day) ?? 0 }));
-  }, [chartRange, todayKey, transactions]);
-  const maxDailyRevenue = Math.max(1, ...dailyRevenue.map((item) => item.amount));
-  const chartPoints = dailyRevenue.map((item, index) => ({
-    ...item,
-    x: 28 + index * (544 / Math.max(1, dailyRevenue.length - 1)),
-    y: 170 - (item.amount / maxDailyRevenue) * 132,
-  }));
-  const revenueLine = chartPoints.map((point, index) => `${index ? 'L' : 'M'} ${point.x} ${point.y}`).join(' ');
-  const revenueArea = `${revenueLine} L 572 178 L 28 178 Z`;
-  const completedPaymentCount = transactions.filter((transaction) => transaction.status === 'completed').length;
   const salesByPlan = new Map<string, number>();
   transactions.filter((transaction) => transaction.status === 'completed').forEach((transaction) => {
     salesByPlan.set(transaction.planName, (salesByPlan.get(transaction.planName) ?? 0) + 1);
@@ -381,6 +374,7 @@ export function AdminBillingView({
   const showCustomerList = activeNav === 'customer-list';
   const showTransactions = activeNav === 'mpesa-transactions';
   const showReports = activeNav === 'reports';
+  const showIspOperations = activeNav === 'isp-operations';
   const showPackages = activeNav === 'packages';
   const showVouchers = activeNav === 'vouchers';
   const showAdminAccounts = activeNav === 'admin-accounts' && isSuperadmin;
@@ -397,7 +391,9 @@ export function AdminBillingView({
     : showNetworkStatus
       ? 'View MikroTik sessions and the paid-access provisioning queue.'
     : showReports
-      ? 'Review payment performance and export the available transaction records.'
+      ? 'Explore live revenue, customer growth, payment mix, and router-confirmed sessions.'
+    : showIspOperations
+      ? 'Monitor payments, PPPoE sessions, vouchers, network alerts and operational activity.'
     : showCustomerList
       ? 'Customer records derived from recent M-Pesa purchases.'
     : showCustomerAccounts
@@ -530,60 +526,22 @@ export function AdminBillingView({
             </div>
           </section>
 
-          {(showOverview || showReports) && <section className="dashboard-metrics" aria-label="Business summary">
-            <article className="dashboard-metric">
-              <span className="metric-icon"><WalletCards size={19} /></span>
-              <div><small>Revenue in recent records</small><strong>{formatKsh(settledAmount)}</strong></div>
-            </article>
-            <article className="dashboard-metric">
-              <span className="metric-icon"><ReceiptText size={19} /></span>
-              <div><small>Revenue today</small><strong>{formatKsh(revenueToday)}</strong></div>
-            </article>
-            <article className="dashboard-metric">
-              <span className="metric-icon"><ReceiptText size={19} /></span>
-              <div><small>Payments pending</small><strong>{pendingCount}</strong></div>
-            </article>
-            <article className="dashboard-metric">
-              <span className="metric-icon"><ReceiptText size={19} /></span>
-              <div><small>Completed payments</small><strong>{completedPaymentCount}</strong></div>
-            </article>
-            <article className="dashboard-metric">
-              <span className="metric-icon"><Ticket size={19} /></span>
-              <div><small>Available vouchers</small><strong>{activeVoucherCount}</strong></div>
-            </article>
-            <article className="dashboard-metric">
-              <span className="metric-icon"><Users size={19} /></span>
-              <div><small>Managed accounts</small><strong>{managedCustomerAccounts.length}</strong></div>
-            </article>
-          </section>}
+          {(showOverview || showReports) && <AdminDashboardAnalyticsView
+            analytics={dashboardAnalytics}
+            loading={dashboardAnalyticsLoading}
+            error={dashboardAnalyticsError}
+            onRetry={() => { void onRetryDashboardAnalytics(); }}
+          />}
 
-          {(showOverview || showReports) && <section className={`analytics-grid admin-overview-analytics${showReports ? ' is-focused-view' : ''}`}>
-            <article className="dashboard-panel chart-panel">
-              <div className="panel-heading">
-                <div><h2>Revenue overview</h2><p>Confirmed payments in loaded records</p></div>
-                <select aria-label="Revenue chart range" value={chartRange} onChange={(event) => setChartRange(Number(event.target.value) as 7 | 30 | 90)}>
-                  <option value={7}>Last 7 days</option>
-                  <option value={30}>Last 30 days</option>
-                  <option value={90}>Last 90 days</option>
-                </select>
-              </div>
-              <div className="admin-revenue-chart">
-                <div className="admin-chart-axis-labels"><span>{formatKsh(maxDailyRevenue)}</span><span>{formatKsh(Math.round(maxDailyRevenue / 2))}</span><span>KSh 0</span></div>
-                <svg viewBox="0 0 600 200" role="img" aria-label={`Confirmed revenue by day, total ${formatKsh(dailyRevenue.reduce((sum, item) => sum + item.amount, 0))}`}>
-                  <defs><linearGradient id="admin-revenue-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#ffc928" stopOpacity=".34" /><stop offset="100%" stopColor="#ffc928" stopOpacity=".02" /></linearGradient></defs>
-                  {[38, 104, 170].map((y) => <line key={y} x1="28" y1={y} x2="572" y2={y} className="admin-revenue-gridline" />)}
-                  {chartPoints.length > 1 && <>
-                    <path d={revenueArea} fill="url(#admin-revenue-fill)" />
-                    <path d={revenueLine} className="admin-revenue-line" />
-                    {chartPoints.filter((_, index) => index === 0 || index === chartPoints.length - 1 || index % Math.ceil(chartPoints.length / 6) === 0).map((point) => (
-                      <circle key={point.day} cx={point.x} cy={point.y} r="3" className="admin-revenue-dot"><title>{point.day}: {formatKsh(point.amount)}</title></circle>
-                    ))}
-                  </>}
-                </svg>
-              </div>
-              <div className="admin-revenue-dates"><span>{dailyRevenue[0]?.day}</span><strong>{formatKsh(dailyRevenue.reduce((sum, item) => sum + item.amount, 0))} total</strong><span>{dailyRevenue.at(-1)?.day}</span></div>
-            </article>
+          {showIspOperations && <IspOperationsView
+            data={ispOperations}
+            loading={ispOperationsLoading}
+            error={ispOperationsError}
+            onRetry={() => { void onRetryIspOperations(); }}
+            canResolveAlerts={isSuperadmin}
+          />}
 
+          {showOverview && <section className="analytics-grid admin-overview-analytics admin-quick-actions-grid">
             <article className="dashboard-panel dashboard-quick-actions">
               <div className="panel-heading"><h2>Quick actions</h2></div>
               <div className="quick-action-list">
@@ -617,15 +575,6 @@ export function AdminBillingView({
                 <div><span><i className={pendingCount ? 'is-pending' : 'is-online'} />Payment records</span><strong>{pendingCount ? `${pendingCount} pending` : 'Up to date'}</strong></div>
                 <div><span><i className="is-online" />Admin access</span><strong>Authorized</strong></div>
                 <div><span><i className={routerSummary?.activeSessions ? 'is-online' : 'is-pending'} />Router sessions</span><strong>{routerSummary ? routerSummary.activeSessions : '—'}</strong></div>
-              </div>
-            </article>
-            <article className="dashboard-panel admin-activity-panel">
-              <div className="panel-heading"><h2>Recent activity</h2><Bell size={17} /></div>
-              <div className="admin-activity-list">
-                {pendingCount > 0 && <div><i className="is-pending" /><span><strong>{pendingCount} payment{pendingCount === 1 ? '' : 's'} awaiting confirmation</strong><small>Check M-Pesa transactions</small></span></div>}
-                {transactions.find((item) => item.status === 'completed') && <div><i className="is-online" /><span><strong>Latest payment confirmed</strong><small>{formatKsh(transactions.find((item) => item.status === 'completed')!.amountKsh)} · {transactions.find((item) => item.status === 'completed')!.planName}</small></span></div>}
-                <div><i className="is-info" /><span><strong>{activeVoucherCount} vouchers available</strong><small>Ready for customer redemption</small></span></div>
-                {!transactions.length && <p>No payment activity has been recorded yet.</p>}
               </div>
             </article>
           </section>}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AdminBillingView } from './components/AdminBillingView';
 import { AdminAccessView, type StaffRole } from './components/AdminAccessView';
 import { AdminPasswordChangeView } from './components/AdminPasswordChangeView';
@@ -10,7 +10,9 @@ import {
   createAnnouncement as createAnnouncementInSupabase,
   deleteAnnouncement as deleteAnnouncementInSupabase,
   loadAdminBillingData,
+  loadAdminDashboardAnalytics,
   loadAdminRouterSummary,
+  loadIspOperations,
   loadAnnouncements,
   loadManagedCustomerAccounts,
   loadPlans,
@@ -42,10 +44,14 @@ import {
 } from './lib/adminRepository';
 import type { AdminRouterSummary } from './lib/billingRepository';
 import type {
+  AdminDashboardAnalytics,
   CustomerAnnouncement,
   CustomerReceipt,
   ManagedCustomerAccount,
   ManagedCustomerAccountAction,
+  ManagedCustomerCreateInput,
+  ManagedCustomerUpdateInput,
+  IspOperationsData,
   MpesaTransaction,
   PppoeAccount,
   PppoePackageType,
@@ -108,8 +114,42 @@ export default function App() {
   const [pppoeAccounts, setPppoeAccounts] = useState<PppoeAccount[]>([]);
   const [announcements, setAnnouncements] = useState<CustomerAnnouncement[]>([]);
   const [routerSummary, setRouterSummary] = useState<AdminRouterSummary | null>(null);
+  const [dashboardAnalytics, setDashboardAnalytics] = useState<AdminDashboardAnalytics | null>(null);
+  const [dashboardAnalyticsLoading, setDashboardAnalyticsLoading] = useState(false);
+  const [dashboardAnalyticsError, setDashboardAnalyticsError] = useState<string | null>(null);
+  const [ispOperations, setIspOperations] = useState<IspOperationsData | null>(null);
+  const [ispOperationsLoading, setIspOperationsLoading] = useState(false);
+  const [ispOperationsError, setIspOperationsError] = useState<string | null>(null);
   const [customerUsername, setCustomerUsername] = useState<string | null>(null);
   const [customerReceipt, setCustomerReceipt] = useState<CustomerReceipt | null>(null);
+  const dashboardAnalyticsRequest = useRef(false);
+  const dashboardAnalyticsAuthorized = useRef(false);
+  const refreshDashboardAnalytics = useCallback(async () => {
+    if (!dashboardAnalyticsAuthorized.current) return;
+    if (!supabase) {
+      setDashboardAnalyticsError('Supabase is not configured for live dashboard analytics.');
+      setDashboardAnalyticsLoading(false);
+      return;
+    }
+    if (dashboardAnalyticsRequest.current) return;
+    dashboardAnalyticsRequest.current = true;
+    setDashboardAnalyticsLoading(true);
+    try {
+      const analytics = await loadAdminDashboardAnalytics();
+      if (dashboardAnalyticsAuthorized.current) {
+        setDashboardAnalytics(analytics);
+        setDashboardAnalyticsError(null);
+      }
+    } catch (error) {
+      console.error('Could not load admin dashboard analytics.', error);
+      if (dashboardAnalyticsAuthorized.current) {
+        setDashboardAnalyticsError(error instanceof Error ? error.message : 'Dashboard analytics could not be loaded.');
+      }
+    } finally {
+      dashboardAnalyticsRequest.current = false;
+      if (dashboardAnalyticsAuthorized.current) setDashboardAnalyticsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
@@ -241,6 +281,77 @@ export default function App() {
       void client.removeChannel(channel);
     };
   }, [isStaff]);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      dashboardAnalyticsAuthorized.current = false;
+      setDashboardAnalytics(null);
+      setDashboardAnalyticsLoading(false);
+      setDashboardAnalyticsError(null);
+      return;
+    }
+
+    dashboardAnalyticsAuthorized.current = true;
+    const client = supabase;
+    if (!client) {
+      setDashboardAnalyticsError('Supabase is not configured for live dashboard analytics.');
+      setDashboardAnalyticsLoading(false);
+      return;
+    }
+
+    void refreshDashboardAnalytics();
+
+    const channel = client.channel('admin-dashboard-analytics-updates');
+    [
+      'transactions',
+      'profiles',
+      'voucher_codes',
+      'voucher_redemptions',
+      'hotspot_access',
+      'managed_hotspot_access',
+      'pppoe_accounts',
+      'pppoe_profiles',
+    ].forEach((table) => {
+      channel.on('postgres_changes', { event: '*', schema: 'public', table }, () => { void refreshDashboardAnalytics(); });
+    });
+    channel.subscribe();
+
+    const refreshTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshDashboardAnalytics();
+    }, 60_000);
+    return () => {
+      dashboardAnalyticsAuthorized.current = false;
+      window.clearInterval(refreshTimer);
+      void client.removeChannel(channel);
+    };
+  }, [isAdmin, refreshDashboardAnalytics]);
+
+  const refreshIspOperations = useCallback(async () => {
+    if (!isStaff) return;
+    setIspOperationsLoading(true);
+    try {
+      const data = await loadIspOperations();
+      setIspOperations(data);
+      setIspOperationsError(null);
+    } catch (error) {
+      setIspOperationsError(error instanceof Error ? error.message : 'ISP operations could not be loaded.');
+    } finally {
+      setIspOperationsLoading(false);
+    }
+  }, [isStaff]);
+
+  useEffect(() => {
+    if (!isStaff) {
+      setIspOperations(null);
+      setIspOperationsError(null);
+      return;
+    }
+    void refreshIspOperations();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshIspOperations();
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [isStaff, refreshIspOperations]);
 
   useEffect(() => {
     try {
@@ -512,10 +623,18 @@ export default function App() {
     });
     if (error || !data.user) return 'Username or password is incorrect.';
     const { data: profile, error: profileError } = await supabase
-      .from('profiles').select('role,account_type,username').eq('user_id', data.user.id).maybeSingle();
+      .from('profiles').select('role,account_type,username,must_change_password,account_status').eq('user_id', data.user.id).maybeSingle();
     if (profileError || profile?.role !== 'customer' || profile.account_type !== 'managed') {
       await supabase.auth.signOut();
       return 'This account is not a managed customer account.';
+    }
+    if (profile.account_status === 'suspended') {
+      await supabase.auth.signOut();
+      return 'This customer account is suspended. Contact K NET support.';
+    }
+    if (profile.must_change_password) {
+      await supabase.auth.signOut();
+      return 'A temporary password was issued. Contact K NET support to complete password activation.';
     }
     setCustomerUsername(profile.username);
     setIsStaff(false);
@@ -539,13 +658,17 @@ export default function App() {
     setCustomerUsername(null);
   };
 
-  const createManagedCustomer = async (username: string, password: string) => {
-    const account = await createManagedAccountInSupabase(username, password);
+  const createManagedCustomer = async (input: ManagedCustomerCreateInput) => {
+    const account = await createManagedAccountInSupabase(input);
     setManagedCustomerAccounts((current) => [account, ...current]);
   };
 
-  const manageManagedWifi = async (userId: string, action: ManagedCustomerAccountAction) => {
-    await manageManagedCustomerWifi(userId, action);
+  const manageManagedWifi = async (
+    userId: string,
+    action: ManagedCustomerAccountAction,
+    payload?: ManagedCustomerUpdateInput & { password?: string },
+  ) => {
+    await manageManagedCustomerWifi(userId, action, payload);
     setManagedCustomerAccounts(await loadManagedCustomerAccounts());
   };
 
@@ -562,6 +685,14 @@ export default function App() {
               vouchers={vouchers}
               plans={plans}
               backendConnected={backendConnected}
+              dashboardAnalytics={dashboardAnalytics}
+              dashboardAnalyticsLoading={dashboardAnalyticsLoading}
+              dashboardAnalyticsError={dashboardAnalyticsError}
+              onRetryDashboardAnalytics={refreshDashboardAnalytics}
+              ispOperations={ispOperations}
+              ispOperationsLoading={ispOperationsLoading}
+              ispOperationsError={ispOperationsError}
+              onRetryIspOperations={refreshIspOperations}
               managedCustomerAccounts={managedCustomerAccounts}
               pppoeProfiles={pppoeProfiles}
               pppoeAccounts={pppoeAccounts}
