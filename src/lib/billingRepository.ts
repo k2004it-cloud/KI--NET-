@@ -9,6 +9,21 @@ import type {
 } from '../types/aura';
 import { supabase } from './supabase';
 
+async function throwFunctionError(error: { message?: string; context?: unknown }, fallback: string): Promise<never> {
+  if (error.context instanceof Response) {
+    let payload: unknown;
+    try {
+      payload = await error.context.clone().json();
+    } catch {
+      payload = null;
+    }
+    if (payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string') {
+      throw new Error(payload.error);
+    }
+  }
+  throw new Error(error.message || fallback);
+}
+
 interface PlanRow {
   id: string;
   name: string;
@@ -258,7 +273,7 @@ export async function loadManagedCustomerAccounts(): Promise<ManagedCustomerAcco
   const { data, error } = await supabase.functions.invoke('revoke-managed-hotspot', {
     body: { action: 'list' },
   });
-  if (error) throw error;
+  if (error) await throwFunctionError(error, 'Managed customer accounts could not be loaded.');
   if (data?.error) throw new Error(String(data.error));
   const accounts = data?.accounts as {
     user_id: string;
@@ -282,7 +297,7 @@ export async function createManagedCustomerAccount(username: string, password: s
   const { data, error } = await supabase.functions.invoke('create-managed-customer', {
     body: { username, password },
   });
-  if (error) throw error;
+  if (error) await throwFunctionError(error, 'Could not create this customer account.');
   return {
     userId: data.user_id,
     username: data.username,
@@ -297,7 +312,7 @@ export async function manageManagedCustomerWifi(userId: string, action: ManagedC
   const { data, error } = await supabase.functions.invoke('revoke-managed-hotspot', {
     body: { action, userId },
   });
-  if (error) throw error;
+  if (error) await throwFunctionError(error, 'The managed account action could not be completed.');
   if (data?.error) throw new Error(data.error);
 }
 
