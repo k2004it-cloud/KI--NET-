@@ -88,19 +88,35 @@ async function reconnectByPhone(request: Request, service: ReturnType<typeof cre
   }
   if (!allowed) return json({ error: 'Too many reconnect attempts. Please try again in 15 minutes.' }, 429);
 
-  const { data: transaction, error } = await service.from('transactions')
+  const findTransaction = (status: 'completed' | 'processing') => service.from('transactions')
     .select('receipt_code')
     .eq('phone_number', `+${phone}`)
     .eq('hotspot_client_mac', clientMac)
-    .in('status', ['completed', 'processing'])
-    .order('confirmed_at', { ascending: false })
+    .eq('status', status)
+    .order(status === 'completed' ? 'confirmed_at' : 'created_at', { ascending: false })
+    .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (error) {
-    console.error('Phone reconnect lookup failed.', error.message);
+  const { data: completedTransaction, error: completedError } = await findTransaction('completed');
+  if (completedError) {
+    console.error('Phone reconnect lookup failed.', completedError.message);
     return json({ error: 'Reconnect service is temporarily unavailable.' }, 503);
   }
-  if (!transaction) return json({ error: 'No completed purchase for this number was found on this device. Use the payment reference or connect on the device used to pay.' }, 404);
+  const { data: pendingTransaction, error: pendingError } = completedTransaction
+    ? { data: null, error: null }
+    : await findTransaction('processing');
+  if (pendingError) {
+    console.error('Phone reconnect lookup failed.', pendingError.message);
+    return json({ error: 'Reconnect service is temporarily unavailable.' }, 503);
+  }
+  const transaction = completedTransaction ?? pendingTransaction;
+  if (!transaction) {
+    return json({ error: 'No completed purchase for this number was found on this device. Use the payment reference or connect on the device used to pay.' }, 404);
+  }
+  if (!transaction.receipt_code) {
+    console.error('Phone reconnect lookup returned a transaction without a payment reference.');
+    return json({ error: 'Reconnect service is temporarily unavailable.' }, 503);
+  }
   return handleStatus(service, { receiptCode: transaction.receipt_code });
 }
 

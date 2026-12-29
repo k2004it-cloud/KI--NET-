@@ -1184,6 +1184,7 @@ export function CustomerBillingView({
             onChange={(event) => setAccount(event.target.value)}
             required
           />
+          <small className="reconnect-help">Use the M-Pesa number from your purchase on the same device, opened from the Wi-Fi portal.</small>
           {reconnectMessage && <p className="hotspot-error" role="alert">{reconnectMessage}</p>}
           <button type="submit">Reconnect</button>
         </form>
