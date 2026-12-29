@@ -379,6 +379,9 @@ export function CustomerBillingView({
           if (result.hotspotAccess?.status === 'activated' && isHotspotSessionFresh(result.hotspotAccess)) {
             finished = true;
             window.clearInterval(timer);
+            if (!result.hotspotAccess.bindMac) {
+              window.location.replace(getConnectedDestination(paymentReference));
+            }
             return;
           }
         }
@@ -901,13 +904,21 @@ export function CustomerBillingView({
                 </div>
               )}
               {paymentState === 'completed' && !hotspotAccess && <p className="mpesa-service-note">Payment is confirmed, but the router access record is not available yet. Do not pay again; use your payment reference to check again or contact support.</p>}
-              {paymentState !== 'starting' && paymentState !== 'processing' && (
+              {paymentState === 'failed' && (
                 <button type="button" className="mpesa-confirm-button" onClick={() => {
                   setPaymentPromptOpen(false);
                   setPhoneEntryOpen(true);
                   setPaymentState('idle');
                   setMessage('');
-                }}>{paymentState === 'completed' ? 'Done' : 'Return to phone number'}</button>
+                }}>Return to phone number</button>
+              )}
+              {paymentState === 'completed' && hotspotAccess?.bindMac && (
+                <button type="button" className="mpesa-confirm-button" onClick={() => {
+                  setPaymentPromptOpen(false);
+                  setSelectedPlanId('');
+                  setPaymentState('idle');
+                  setMessage('');
+                }}>Return to packages</button>
               )}
             </section>
           )}
