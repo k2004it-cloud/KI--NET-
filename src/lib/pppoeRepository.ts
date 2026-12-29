@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import type { PppoeAccount, PppoePackageType, PppoeProfile } from '../types/aura';
+import type { PppoeAccount, PppoeManualTerm, PppoePackageType, PppoeProfile } from '../types/aura';
 
 async function invokePppoe<T>(body: Record<string, unknown>): Promise<T> {
   if (!supabase) throw new Error('Supabase is not configured.');
@@ -59,6 +59,8 @@ export async function createPppoeAccount(input: {
   phoneNumber: string;
   password: string;
   profileId: string;
+  manualAccess: boolean;
+  manualTerm: PppoeManualTerm;
 }) {
   const result = await invokePppoe<{ account: PppoeAccount }>({ action: 'create-account', ...input });
   return result.account;
@@ -85,7 +87,11 @@ export async function setPppoeAccountEnabled(accountId: string, enabled: boolean
   return result.account;
 }
 
-export async function renewPppoeAccount(accountId: string) {
-  const result = await invokePppoe<{ account: PppoeAccount }>({ action: 'renew-account', accountId });
+export async function extendManualPppoeAccount(accountId: string, manualTerm: PppoeManualTerm) {
+  const result = await invokePppoe<{ account: PppoeAccount }>({
+    action: 'extend-manual-account',
+    accountId,
+    manualTerm,
+  });
   return result.account;
 }

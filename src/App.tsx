@@ -23,13 +23,13 @@ import {
   setAnnouncementPublished as setAnnouncementPublishedInSupabase,
 } from './lib/billingRepository';
 import { supabase, supabaseAdminWritesEnabled, supabaseConfigured } from './lib/supabase';
-import { getMpesaPaymentStatus, reconnectMpesaPaymentByPhone, startMpesaPayment, startPppoeRenewal } from './lib/mpesaPayments';
+import { getMpesaPaymentStatus, reconnectMpesaPaymentByPhone, startMpesaPayment, startPppoePaymentPrompt } from './lib/mpesaPayments';
 import { staffAuthEmail, usernameAuthEmail } from './lib/customerAuth';
 import {
   createPppoeAccount as createPppoeAccountInSupabase,
   createPppoeProfile as createPppoeProfileInSupabase,
+  extendManualPppoeAccount as extendManualPppoeAccountInSupabase,
   loadPppoeManagement,
-  renewPppoeAccount as renewPppoeAccountInSupabase,
   setPppoeAccountEnabled as setPppoeAccountEnabledInSupabase,
   updatePppoeAccount as updatePppoeAccountInSupabase,
   updatePppoeProfilePrice as updatePppoeProfilePriceInSupabase,
@@ -54,6 +54,7 @@ import type {
   IspOperationsData,
   MpesaTransaction,
   PppoeAccount,
+  PppoeManualTerm,
   PppoePackageType,
   PppoeProfile,
   VoucherCodeRecord,
@@ -576,6 +577,8 @@ export default function App() {
     phoneNumber: string;
     password: string;
     profileId: string;
+    manualAccess: boolean;
+    manualTerm: PppoeManualTerm;
   }) => {
     const account = await createPppoeAccountInSupabase(input);
     setPppoeAccounts((current) => [account, ...current]);
@@ -594,8 +597,8 @@ export default function App() {
     return account;
   };
 
-  const renewPppoeAccount = async (accountId: string) => {
-    const account = await renewPppoeAccountInSupabase(accountId);
+  const extendManualPppoeAccount = async (accountId: string, manualTerm: PppoeManualTerm) => {
+    const account = await extendManualPppoeAccountInSupabase(accountId, manualTerm);
     setPppoeAccounts((current) => current.map((item) => item.id === account.id ? account : item));
     return account;
   };
@@ -713,8 +716,8 @@ export default function App() {
               onCreatePppoeAccount={createPppoeAccount}
               onUpdatePppoeAccount={updatePppoeAccount}
               onSetPppoeAccountEnabled={setPppoeAccountEnabled}
-              onRenewPppoeAccount={renewPppoeAccount}
-              onStartPppoeRenewal={startPppoeRenewal}
+              onExtendManualPppoeAccount={extendManualPppoeAccount}
+              onStartPppoePaymentPrompt={startPppoePaymentPrompt}
               onGetPaymentStatus={getMpesaPaymentStatus}
               onLoadAdminAccounts={refreshAdminAccounts}
               onCreateAdminAccount={createAdminAccount}

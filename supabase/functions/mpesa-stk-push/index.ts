@@ -48,11 +48,11 @@ async function authorizePppoeAdminPrompt(
   service: ReturnType<typeof createClient>,
 ) {
   const token = request.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
-  if (!token) return json({ error: 'Administrator sign-in is required to send a PPPoE renewal prompt.' }, 401);
+  if (!token) return json({ error: 'Administrator sign-in is required to send a PPPoE payment prompt.' }, 401);
 
   const { data: userResult, error: userError } = await service.auth.getUser(token);
   if (userError || !userResult.user) {
-    return json({ error: 'Administrator sign-in is required to send a PPPoE renewal prompt.' }, 401);
+    return json({ error: 'Administrator sign-in is required to send a PPPoE payment prompt.' }, 401);
   }
 
   const { data: profile, error: profileError } = await service
@@ -65,7 +65,7 @@ async function authorizePppoeAdminPrompt(
     return json({ error: 'Administrator access could not be verified.' }, 503);
   }
   if (!profile || !['admin', 'superadmin'].includes(profile.role) || profile.must_change_password) {
-    return json({ error: 'Only an active administrator can send a PPPoE renewal prompt.' }, 403);
+    return json({ error: 'Only an active administrator can send a PPPoE payment prompt.' }, 403);
   }
   return null;
 }
@@ -205,7 +205,14 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
     downlink_mbps: number;
     uplink_mbps: number;
   } | null = null;
-  let pppoeAccount: { id: string; profile_id: string } | null = null;
+  let pppoeAccount: {
+    id: string;
+    profile_id: string;
+    expires_at: string | null;
+    manual_access: boolean;
+    enabled: boolean;
+    sync_status: string;
+  } | null = null;
   let pppoeProfile: { id: string; name: string; package_type: string; monthly_price_ksh: number | null } | null = null;
   if (purchaseType === 'wifi') {
     const { data, error } = await service
@@ -221,12 +228,12 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
   } else {
     const { data: account, error: accountError } = await service
       .from('pppoe_accounts')
-      .select('id,profile_id')
+      .select('id,profile_id,expires_at,manual_access,enabled,sync_status')
       .eq('phone_number', `+${phone}`)
       .maybeSingle();
     if (accountError) {
-      console.error('Could not look up the PPPoE renewal account.', accountError.message);
-      return json({ error: 'PPPoE renewal is temporarily unavailable.' }, 503);
+      console.error('Could not look up the PPPoE payment account.', accountError.message);
+      return json({ error: 'PPPoE payment is temporarily unavailable.' }, 503);
     }
     if (!account) return json({ error: 'No PPPoE account is registered to this phone number.' }, 404);
     const { data: profile, error: profileError } = await service
@@ -235,11 +242,17 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
       .eq('id', account.profile_id)
       .maybeSingle();
     if (profileError) {
-      console.error('Could not load the PPPoE renewal profile.', profileError.message);
-      return json({ error: 'PPPoE renewal is temporarily unavailable.' }, 503);
+      console.error('Could not load the PPPoE payment profile.', profileError.message);
+      return json({ error: 'PPPoE payment is temporarily unavailable.' }, 503);
     }
     if (!profile || profile.package_type !== 'monthly') {
-      return json({ error: 'Only Monthly PPPoE accounts can be renewed through M-Pesa.' }, 409);
+      return json({ error: 'Only Monthly PPPoE accounts can be paid through M-Pesa.' }, 409);
+    }
+    if (account.manual_access) {
+      return json({ error: 'This PPPoE account is managed manually. An admin can grant more access without M-Pesa.' }, 409);
+    }
+    if (!account.expires_at && (account.enabled || account.sync_status !== 'synced')) {
+      return json({ error: 'A new Monthly PPPoE account must be disabled and synced to the router before requesting its initial payment.' }, 409);
     }
     if (!Number.isInteger(profile.monthly_price_ksh) || !profile.monthly_price_ksh || profile.monthly_price_ksh < 1) {
       return json({ error: 'This Monthly PPPoE profile has no valid price set. Contact K NET support.' }, 409);
@@ -252,7 +265,7 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
   if (typeof amountKsh !== 'number' || !Number.isInteger(amountKsh) || amountKsh < 1) {
     return json({ error: 'Could not verify the payment amount.' }, 503);
   }
-  const planName = plan?.name ?? `${pppoeProfile?.name ?? 'PPPoE'} PPPoE monthly renewal`;
+  const planName = plan?.name ?? `${pppoeProfile?.name ?? 'PPPoE'} PPPoE ${pppoeAccount?.expires_at ? 'monthly renewal' : 'initial payment'}`;
   if (pppoeAccount) {
     const { data: pendingPayment, error: pendingError } = await service.from('transactions')
       .select('receipt_code,plan_name,amount_ksh')
@@ -262,13 +275,13 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
       .maybeSingle();
     if (pendingError) {
       console.error('Could not check for a pending PPPoE payment.', pendingError.message);
-      return json({ error: 'PPPoE renewal is temporarily unavailable.' }, 503);
+      return json({ error: 'PPPoE payment is temporarily unavailable.' }, 503);
     }
     if (pendingPayment) {
       return json({
         receiptCode: pendingPayment.receipt_code,
         status: 'processing',
-        message: 'A PPPoE renewal payment is already pending. Use this reference and do not request another payment.',
+        message: 'A PPPoE payment is already pending. Use this reference and do not request another prompt.',
         planName: pendingPayment.plan_name,
         amountKsh: pendingPayment.amount_ksh,
       }, 200);
@@ -316,7 +329,7 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
         return json({
           receiptCode: pendingPayment.receipt_code,
           status: 'processing',
-          message: 'A PPPoE renewal payment is already pending. Use this reference and do not request another payment.',
+          message: 'A PPPoE payment is already pending. Use this reference and do not request another prompt.',
           planName: pendingPayment.plan_name,
           amountKsh: pendingPayment.amount_ksh,
         }, 200);
@@ -355,7 +368,9 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
         PhoneNumber: phone,
         CallBackURL: callbackUrl.toString(),
         AccountReference: receiptCode,
-        TransactionDesc: plan ? `${plan.name} Wi-Fi package` : 'K NET PPPoE monthly renewal',
+        TransactionDesc: plan ? `${plan.name} Wi-Fi package` : pppoeAccount?.expires_at
+          ? 'K NET PPPoE monthly renewal'
+          : 'K NET PPPoE initial payment',
       }),
     });
     const stkData = await stkResponse.json();

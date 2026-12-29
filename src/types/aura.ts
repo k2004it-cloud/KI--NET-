@@ -144,6 +144,7 @@ export interface ManagedCustomerUpdateInput {
 
 export type PppoeSyncStatus = 'pending' | 'provisioning' | 'provisioning_failed' | 'synced';
 export type PppoePackageType = 'monthly' | 'unlimited';
+export type PppoeManualTerm = '30_days' | 'no_expiry';
 
 export interface PppoeProfile {
   id: string;
@@ -167,6 +168,7 @@ export interface PppoeAccount {
   packageType: PppoePackageType;
   phoneNumber: string | null;
   expiresAt: string | null;
+  manualAccess: boolean;
   enabled: boolean;
   syncStatus: PppoeSyncStatus;
   lastError: string | null;

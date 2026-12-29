@@ -1,13 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Copy, Network, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { MpesaPaymentStart, MpesaPaymentStatus } from '../lib/mpesaPayments';
-import type { PppoeAccount, PppoePackageType, PppoeProfile, PppoeSyncStatus } from '../types/aura';
+import type { PppoeAccount, PppoeManualTerm, PppoePackageType, PppoeProfile, PppoeSyncStatus } from '../types/aura';
 
 interface PppoeRenewalPrompt {
   accountId: string;
   receiptCode: string;
   amountKsh: number | null;
   planName: string;
+  paymentPurpose: 'initial' | 'renewal';
   state: 'starting' | 'processing' | 'pending' | 'completed' | 'failed';
   message: string;
 }
@@ -25,11 +26,13 @@ interface PppoeManagementViewProps {
     phoneNumber: string;
     password: string;
     profileId: string;
+    manualAccess: boolean;
+    manualTerm: PppoeManualTerm;
   }) => Promise<PppoeAccount>;
   onUpdateAccount: (accountId: string, username: string, phoneNumber: string, profileId: string, password: string) => Promise<PppoeAccount>;
   onSetAccountEnabled: (accountId: string, enabled: boolean) => Promise<PppoeAccount>;
-  onRenewAccount: (accountId: string) => Promise<PppoeAccount>;
-  onStartRenewalPrompt: (phone: string) => Promise<MpesaPaymentStart>;
+  onExtendManualAccount: (accountId: string, manualTerm: PppoeManualTerm) => Promise<PppoeAccount>;
+  onStartPaymentPrompt: (phone: string) => Promise<MpesaPaymentStart>;
   onGetPaymentStatus: (receiptCode: string) => Promise<MpesaPaymentStatus>;
 }
 
@@ -39,19 +42,32 @@ function isExpired(account: PppoeAccount, now: number) {
   return Number.isFinite(expiry) && expiry <= now;
 }
 
-function statusLabel(status: PppoeSyncStatus, enabled = true, expired = false) {
+function isAwaitingInitialPayment(account: PppoeAccount) {
+  return account.packageType === 'monthly' && !account.manualAccess && !account.expiresAt && !account.enabled;
+}
+
+function statusLabel(status: PppoeSyncStatus, enabled = true, expired = false, awaitingPayment = false) {
   if (expired && status === 'synced') return 'Expired';
   if (status === 'provisioning_failed') return expired ? 'Sync failed · expired' : 'Sync failed';
   if (status === 'pending' || status === 'provisioning') return expired ? 'Expired · syncing' : 'Syncing to router';
+  if (awaitingPayment) return 'Awaiting payment';
   if (expired) return 'Expired';
   return enabled ? 'Ready' : 'Suspended';
 }
 
-function statusClass(status: PppoeSyncStatus, enabled = true, expired = false) {
+function statusClass(status: PppoeSyncStatus, enabled = true, expired = false, awaitingPayment = false) {
   if (expired) return 'is-error';
   if (status === 'provisioning_failed') return 'is-error';
   if (status === 'pending' || status === 'provisioning') return 'is-pending';
+  if (awaitingPayment) return 'is-pending';
   return enabled ? 'is-active' : 'is-suspended';
+}
+
+function isSyncDelayed(status: PppoeSyncStatus, createdAt: string, now: number) {
+  const createdAtTime = Date.parse(createdAt);
+  return (status === 'pending' || status === 'provisioning')
+    && Number.isFinite(createdAtTime)
+    && now - createdAtTime >= 2 * 60 * 1000;
 }
 
 function packageTermLabel(packageType: PppoePackageType) {
@@ -75,8 +91,8 @@ export function PppoeManagementView({
   onCreateAccount,
   onUpdateAccount,
   onSetAccountEnabled,
-  onRenewAccount,
-  onStartRenewalPrompt,
+  onExtendManualAccount,
+  onStartPaymentPrompt,
   onGetPaymentStatus,
 }: PppoeManagementViewProps) {
   const [profileName, setProfileName] = useState('');
@@ -89,6 +105,9 @@ export function PppoeManagementView({
   const [phoneNumber, setPhoneNumber] = useState('');
   const [password, setPassword] = useState('');
   const [profileId, setProfileId] = useState('');
+  const [manualAccess, setManualAccess] = useState(false);
+  const [manualTerm, setManualTerm] = useState<PppoeManualTerm>('30_days');
+  const [manualExtensionTerms, setManualExtensionTerms] = useState<Record<string, PppoeManualTerm>>({});
   const [editingId, setEditingId] = useState('');
   const [editingUsername, setEditingUsername] = useState('');
   const [editingPhoneNumber, setEditingPhoneNumber] = useState('');
@@ -99,10 +118,11 @@ export function PppoeManagementView({
   const [isError, setIsError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [busyAccountId, setBusyAccountId] = useState('');
-  const [issuedCredential, setIssuedCredential] = useState<{ username: string; password: string } | null>(null);
+  const [issuedCredential, setIssuedCredential] = useState<{ accountId: string; username: string; password: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const [currentTime, setCurrentTime] = useState(Date.now());
   const [renewalPrompt, setRenewalPrompt] = useState<PppoeRenewalPrompt | null>(null);
+  const accountProfile = profiles.find((profile) => profile.id === profileId);
 
   useEffect(() => {
     const timer = window.setInterval(() => setCurrentTime(Date.now()), 30_000);
@@ -116,6 +136,21 @@ export function PppoeManagementView({
   }, [profileId, profiles]);
 
   const pendingPromptReceipt = renewalPrompt?.state === 'processing' ? renewalPrompt.receiptCode : null;
+  const pendingPromptIsInitialPayment = renewalPrompt?.state === 'processing'
+    && renewalPrompt.paymentPurpose === 'initial';
+  const issuedCredentialAccount = issuedCredential
+    ? accounts.find((account) => account.id === issuedCredential.accountId)
+    : undefined;
+  const issuedCredentialExpiry = issuedCredentialAccount?.expiresAt
+    ? Date.parse(issuedCredentialAccount.expiresAt)
+    : Number.NaN;
+  const canShareIssuedCredential = Boolean(
+    issuedCredentialAccount?.enabled
+      && issuedCredentialAccount.syncStatus === 'synced'
+      && (issuedCredentialAccount.packageType === 'unlimited'
+        || (issuedCredentialAccount.manualAccess && !issuedCredentialAccount.expiresAt)
+        || issuedCredentialExpiry > currentTime),
+  );
 
   useEffect(() => {
     if (!pendingPromptReceipt) return;
@@ -132,10 +167,12 @@ export function PppoeManagementView({
           active = false;
           window.clearInterval(timer);
           const confirmation = result.pppoeRenewalStatus === 'renewed'
-            ? 'Payment confirmed. The PPPoE account was renewed and queued for router sync.'
+            ? pendingPromptIsInitialPayment
+              ? 'Initial payment confirmed. Account activation is queued for router sync.'
+              : 'Payment confirmed. The PPPoE account was renewed and queued for router sync.'
             : result.pppoeRenewalStatus === 'account_unavailable'
-              ? 'Payment was confirmed, but the account could not be renewed. Contact support with this reference; do not pay again.'
-              : 'Payment was confirmed, but the renewal result could not be verified. Contact support with this reference; do not pay again.';
+              ? 'Payment was confirmed, but the account could not be activated. Contact support with this reference; do not pay again.'
+              : 'Payment was confirmed, but the account update could not be verified. Contact support with this reference; do not pay again.';
           setRenewalPrompt((current) => current?.receiptCode === pendingPromptReceipt
             ? { ...current, state: 'completed', amountKsh: result.amountKsh, planName: result.planName, message: confirmation }
             : current);
@@ -153,7 +190,7 @@ export function PppoeManagementView({
           active = false;
           window.clearInterval(timer);
           setRenewalPrompt((current) => current?.receiptCode === pendingPromptReceipt
-            ? { ...current, state: 'failed', message: 'M-Pesa did not confirm the renewal. Check the customer’s M-Pesa message before trying again.' }
+            ? { ...current, state: 'failed', message: 'M-Pesa did not confirm the payment. Check the customer’s M-Pesa message before trying again.' }
             : current);
           return;
         }
@@ -186,7 +223,7 @@ export function PppoeManagementView({
       active = false;
       window.clearInterval(timer);
     };
-  }, [onGetPaymentStatus, onLoad, pendingPromptReceipt]);
+  }, [onGetPaymentStatus, onLoad, pendingPromptIsInitialPayment, pendingPromptReceipt]);
 
   const hasPendingSync = profiles.some((profile) => profile.syncStatus !== 'synced')
     || accounts.some((account) => account.syncStatus !== 'synced');
@@ -248,19 +285,31 @@ export function PppoeManagementView({
     setMessage('');
     setIssuedCredential(null);
     try {
-      await onCreateAccount({
+      const account = await onCreateAccount({
         customerName: customerName.trim(),
         username: username.trim(),
         phoneNumber: phoneNumber.trim(),
         password,
         profileId,
+        manualAccess: accountProfile?.packageType === 'monthly' && manualAccess,
+        manualTerm,
       });
-      setIssuedCredential({ username: username.trim().toLowerCase(), password });
+      setIssuedCredential({
+        accountId: account.id,
+        username: username.trim().toLowerCase(),
+        password,
+      });
       setCustomerName('');
       setUsername('');
       setPhoneNumber('');
       setPassword('');
-      setMessage('Account created. Give the credentials to the customer after the status shows Ready.');
+      setManualAccess(false);
+      setManualTerm('30_days');
+      setMessage(account.manualAccess
+        ? `Manual account created without M-Pesa. ${account.expiresAt ? 'Thirty days of access are queued.' : 'Access has no expiry.'} Wait for router sync before sharing credentials.`
+        : isAwaitingInitialPayment(account)
+        ? 'Monthly account created disabled. Request the initial M-Pesa payment; access activates only after payment and router sync.'
+        : 'Account created. Give the credentials to the customer after the status shows Ready.');
     } catch (reason) {
       setIsError(true);
       setMessage(reason instanceof Error ? reason.message : 'PPPoE account could not be created.');
@@ -281,8 +330,14 @@ export function PppoeManagementView({
     setMessage('');
     setIssuedCredential(null);
     try {
-      await onUpdateAccount(account.id, updatedUsername, editingPhoneNumber.trim(), editingProfileId, newPassword);
-      if (newPassword) setIssuedCredential({ username: updatedUsername, password: newPassword });
+      const updatedAccount = await onUpdateAccount(account.id, updatedUsername, editingPhoneNumber.trim(), editingProfileId, newPassword);
+      if (newPassword) {
+        setIssuedCredential({
+          accountId: updatedAccount.id,
+          username: updatedUsername,
+          password: newPassword,
+        });
+      }
       setMessage(`PPPoE account "${updatedUsername}" queued for update.`);
       setEditingId('');
       setNewPassword('');
@@ -331,23 +386,10 @@ export function PppoeManagementView({
     }
   };
 
-  const renewAccount = async (account: PppoeAccount) => {
-    setBusyAccountId(account.id);
-    setIsError(false);
-    setMessage('');
-    try {
-      await onRenewAccount(account.id);
-      setMessage(`PPPoE account "${account.username}" renewed for 30 days and queued for MikroTik sync.`);
-    } catch (reason) {
-      setIsError(true);
-      setMessage(reason instanceof Error ? reason.message : 'PPPoE account could not be renewed.');
-    } finally {
-      setBusyAccountId('');
-    }
-  };
-
-  const sendRenewalPrompt = async (account: PppoeAccount) => {
+  const sendPaymentPrompt = async (account: PppoeAccount) => {
     if (!account.phoneNumber || !canManage) return;
+    const paymentPurpose = account.expiresAt ? 'renewal' : 'initial';
+    const planName = `${account.profileName} PPPoE ${paymentPurpose === 'initial' ? 'initial payment' : 'monthly renewal'}`;
     setBusyAccountId(account.id);
     setIsError(false);
     setMessage('');
@@ -355,30 +397,49 @@ export function PppoeManagementView({
       accountId: account.id,
       receiptCode: '',
       amountKsh: null,
-      planName: `${account.profileName} PPPoE renewal`,
+      planName,
+      paymentPurpose,
       state: 'starting',
-      message: `Sending an M-Pesa prompt to ${account.phoneNumber}…`,
+      message: `Sending an M-Pesa ${paymentPurpose === 'initial' ? 'payment' : 'renewal'} prompt to ${account.phoneNumber}…`,
     });
     try {
-      const result = await onStartRenewalPrompt(account.phoneNumber);
+      const result = await onStartPaymentPrompt(account.phoneNumber);
       setRenewalPrompt({
         accountId: account.id,
         receiptCode: result.receiptCode,
         amountKsh: result.amountKsh ?? null,
-        planName: result.planName ?? `${account.profileName} PPPoE renewal`,
+        planName: result.planName ?? planName,
+        paymentPurpose,
         state: 'processing',
         message: `M-Pesa prompt sent to ${account.phoneNumber}. Ask the customer to approve it.`,
       });
     } catch (error) {
-      const detail = error instanceof Error ? error.message : 'M-Pesa renewal prompt could not be sent.';
+      const detail = error instanceof Error ? error.message : 'M-Pesa payment prompt could not be sent.';
       setRenewalPrompt({
         accountId: account.id,
         receiptCode: '',
         amountKsh: null,
-        planName: `${account.profileName} PPPoE renewal`,
+        planName,
+        paymentPurpose,
         state: 'failed',
         message: detail,
       });
+    } finally {
+      setBusyAccountId('');
+    }
+  };
+
+  const extendManualAccess = async (account: PppoeAccount) => {
+    const term = manualExtensionTerms[account.id] ?? '30_days';
+    setBusyAccountId(account.id);
+    setIsError(false);
+    setMessage('');
+    try {
+      await onExtendManualAccount(account.id, term);
+      setMessage(`Manual access for "${account.username}" was granted without M-Pesa and queued for router sync.`);
+    } catch (reason) {
+      setIsError(true);
+      setMessage(reason instanceof Error ? reason.message : 'Manual PPPoE access could not be extended.');
     } finally {
       setBusyAccountId('');
     }
@@ -411,10 +472,12 @@ export function PppoeManagementView({
       {issuedCredential && (
         <section className="dashboard-panel pppoe-issued-credentials" aria-label="New PPPoE credentials">
           <div>
-            <strong>Provide these credentials to the customer</strong>
+            <strong>{canShareIssuedCredential ? 'Account is Ready; credentials can be shared' : 'Hold these credentials until the account is Ready'}</strong>
             <span>Username: <b>{issuedCredential.username}</b></span>
             <span>Password: <b>{issuedCredential.password}</b></span>
-            <small>They enter these in the PPPoE settings on their own router. Wait for the account to show Ready before handing them over. This password is not shown again.</small>
+            <small>{canShareIssuedCredential
+              ? 'They enter these in the PPPoE settings on their own router. This password is not shown again.'
+              : 'Share only after any required Monthly payment is confirmed, the account is enabled, and its status shows Ready. This password is not shown again.'}</small>
           </div>
           <button type="button" className="quick-action-button" onClick={() => { void copyCredentials(); }}>
             <Copy size={14} /> {copied ? 'Copied' : 'Copy credentials'}
@@ -473,8 +536,8 @@ export function PppoeManagementView({
           <input id="pppoe-customer-name" value={customerName} onChange={(event) => setCustomerName(event.target.value)} maxLength={80} required disabled={!canManage || saving} />
           <label htmlFor="pppoe-username">PPPoE username</label>
           <input id="pppoe-username" value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="off" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" required disabled={!canManage || saving} />
-          <label htmlFor="pppoe-account-phone">Registered M-Pesa phone</label>
-          <input id="pppoe-account-phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="07XX XXX XXX" value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} required disabled={!canManage || saving} />
+          <label htmlFor="pppoe-account-phone">{manualAccess && accountProfile?.packageType === 'monthly' ? 'M-Pesa phone (optional for manual access)' : 'Registered M-Pesa phone'}</label>
+          <input id="pppoe-account-phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="07XX XXX XXX" value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} required={!manualAccess || accountProfile?.packageType !== 'monthly'} disabled={!canManage || saving} />
           <label htmlFor="pppoe-password">PPPoE password</label>
           <input id="pppoe-password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" minLength={8} maxLength={64} pattern={'[A-Za-z0-9!#$%&*+,.?@^_-]{8,64}'} required disabled={!canManage || saving} />
           <label htmlFor="pppoe-profile-select">Assigned profile</label>
@@ -489,7 +552,32 @@ export function PppoeManagementView({
               </option>
             ))}
           </select>
-          <small>The assigned profile enforces upload/download speed limits and Monthly or Unlimited validity. For Monthly accounts, an admin can send an M-Pesa renewal prompt to this number; the customer must approve it.</small>
+          {accountProfile?.packageType === 'monthly' && (
+            <>
+              <label htmlFor="pppoe-account-payment-mode">Monthly account access</label>
+              <select id="pppoe-account-payment-mode" value={manualAccess ? 'manual' : 'mpesa'} onChange={(event) => setManualAccess(event.target.value === 'manual')} disabled={!canManage || saving}>
+                <option value="mpesa">Require M-Pesa payment before access</option>
+                <option value="manual">Manual access — no M-Pesa required</option>
+              </select>
+              {manualAccess ? (
+                <>
+                  <label htmlFor="pppoe-account-manual-term">Manual access term</label>
+                  <select id="pppoe-account-manual-term" value={manualTerm} onChange={(event) => {
+                    if (event.currentTarget.value === '30_days' || event.currentTarget.value === 'no_expiry') {
+                      setManualTerm(event.currentTarget.value);
+                    }
+                  }} disabled={!canManage || saving}>
+                    <option value="30_days">30 days from creation</option>
+                    <option value="no_expiry">No expiry</option>
+                  </select>
+                  <small>Manual access does not send an M-Pesa prompt. Expired manual accounts can be granted another term without payment.</small>
+                </>
+              ) : (
+                <small>The customer must approve the initial M-Pesa prompt after the disabled account syncs to the router.</small>
+              )}
+            </>
+          )}
+          <small>The assigned profile enforces upload/download speed limits and its Monthly or Unlimited validity. Wait for router status Ready before sharing credentials.</small>
           <small>Share credentials with the customer only after the account status becomes Ready.</small>
           <button className="quick-action-button" type="submit" disabled={!canManage || saving || !profileId}>
             <Plus size={14} /> {saving ? 'Saving…' : 'Create PPPoE account'}
@@ -529,6 +617,9 @@ export function PppoeManagementView({
               )}
               <span className={`pppoe-status ${statusClass(profile.syncStatus)}`}>{statusLabel(profile.syncStatus)}</span>
               {profile.lastError && <small className="pppoe-row-error">{syncErrorMessage(profile.lastError)}</small>}
+              {isSyncDelayed(profile.syncStatus, profile.createdAt, currentTime) && (
+                <small className="pppoe-row-error">No router confirmation after 2 minutes. Check the sync scheduler and WinBox logs for K NET PPPoE messages.</small>
+              )}
             </article>
           ))}
           {!profiles.length && <p className="empty-table">Create a profile to begin configuring PPPoE access.</p>}
@@ -542,6 +633,10 @@ export function PppoeManagementView({
         <div className="pppoe-account-list">
           {accounts.map((account) => {
             const expired = isExpired(account, currentTime);
+            const awaitingPayment = isAwaitingInitialPayment(account);
+            const canPromptPayment = !account.manualAccess
+              && (account.syncStatus === 'synced'
+                || (!awaitingPayment && account.syncStatus === 'provisioning_failed'));
             return (
               <article className="pppoe-account-row" key={account.id}>
                 <div className="pppoe-account-summary">
@@ -549,18 +644,27 @@ export function PppoeManagementView({
                   <span>Username: <b>{account.username}</b></span>
                   <small>Profile: {account.profileName} · {packageTermLabel(account.packageType)}</small>
                   <small>M-Pesa phone: {account.phoneNumber ?? 'Not set'}</small>
-                  <small>{account.expiresAt
-                    ? `Expires ${new Date(account.expiresAt).toLocaleDateString('en-KE')}`
-                    : account.packageType === 'unlimited' ? 'No expiry' : 'Expiry not set'}</small>
+                  <small>{account.manualAccess
+                    ? account.expiresAt
+                      ? `Manual access · expires ${new Date(account.expiresAt).toLocaleDateString('en-KE')}`
+                      : 'Manual access · no expiry'
+                    : awaitingPayment
+                    ? 'Initial payment required before access is enabled'
+                    : account.expiresAt
+                      ? `Expires ${new Date(account.expiresAt).toLocaleDateString('en-KE')}`
+                      : account.packageType === 'unlimited' ? 'No expiry' : 'Expiry not set'}</small>
                 </div>
-                <span className={`pppoe-status ${statusClass(account.syncStatus, account.enabled, expired)}`}>{statusLabel(account.syncStatus, account.enabled, expired)}</span>
+                <span className={`pppoe-status ${statusClass(account.syncStatus, account.enabled, expired, awaitingPayment)}`}>{statusLabel(account.syncStatus, account.enabled, expired, awaitingPayment)}</span>
                 {account.lastError && <small className="pppoe-row-error">{syncErrorMessage(account.lastError)}</small>}
+                {isSyncDelayed(account.syncStatus, account.createdAt, currentTime) && (
+                  <small className="pppoe-row-error">No router confirmation after 2 minutes. Check the sync scheduler and WinBox logs for K NET PPPoE messages.</small>
+                )}
                 {renewalPrompt?.accountId === account.id && (
                   <div className="pppoe-renewal-status" role="status" aria-live="polite">
                     <strong>{renewalPrompt.state === 'completed'
-                      ? 'Renewal payment confirmed'
+                      ? renewalPrompt.paymentPurpose === 'initial' ? 'Initial payment confirmed' : 'Renewal payment confirmed'
                       : renewalPrompt.state === 'failed'
-                        ? 'Renewal prompt failed'
+                        ? 'M-Pesa prompt failed'
                         : renewalPrompt.state === 'starting'
                           ? 'Sending M-Pesa prompt'
                           : 'Waiting for M-Pesa approval'}</strong>
@@ -579,7 +683,7 @@ export function PppoeManagementView({
                         {profiles.filter((profile) => profile.syncStatus === 'synced').map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
                       </select>
                       <input aria-label={`Username for ${account.username}`} value={editingUsername} onChange={(event) => setEditingUsername(event.target.value)} autoComplete="off" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" required disabled={busyAccountId === account.id} />
-                      <input aria-label={`M-Pesa phone for ${account.username}`} type="tel" inputMode="tel" autoComplete="tel" value={editingPhoneNumber} onChange={(event) => setEditingPhoneNumber(event.target.value)} placeholder="M-Pesa phone" required disabled={busyAccountId === account.id} />
+                      <input aria-label={`M-Pesa phone for ${account.username}`} type="tel" inputMode="tel" autoComplete="tel" value={editingPhoneNumber} onChange={(event) => setEditingPhoneNumber(event.target.value)} placeholder="M-Pesa phone" required={!account.manualAccess} disabled={busyAccountId === account.id} />
                       <input aria-label={`New password for ${account.username}`} type="password" autoComplete="new-password" minLength={8} maxLength={64} placeholder="New password (optional)" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} disabled={busyAccountId === account.id} />
                       <button type="button" disabled={busyAccountId === account.id || !editingProfileId || !editingUsername.trim()} onClick={() => { void saveAccount(account); }}>{busyAccountId === account.id ? 'Saving…' : 'Save update'}</button>
                       <button type="button" onClick={() => { setEditingId(''); setNewPassword(''); }}>Cancel</button>
@@ -593,19 +697,47 @@ export function PppoeManagementView({
                         setEditingProfileId(account.profileId);
                         setNewPassword('');
                       }}>Edit profile / password</button>
-                      {account.packageType === 'monthly' && (
+                      {account.packageType === 'monthly' && !account.manualAccess && (
                         <button
                           type="button"
-                          disabled={!canManage || !account.phoneNumber || !['synced', 'provisioning_failed'].includes(account.syncStatus) || busyAccountId === account.id || renewalPromptInFlight}
-                          onClick={() => { void sendRenewalPrompt(account); }}
+                          disabled={!canManage || !account.phoneNumber || !canPromptPayment || busyAccountId === account.id || renewalPromptInFlight}
+                          onClick={() => { void sendPaymentPrompt(account); }}
                         >
-                          {busyAccountId === account.id ? 'Sending…' : 'Send M-Pesa prompt'}
+                          {busyAccountId === account.id
+                            ? 'Sending…'
+                            : awaitingPayment
+                              ? 'Request initial M-Pesa payment'
+                              : expired ? 'Request renewal payment' : 'Send M-Pesa prompt'}
                         </button>
                       )}
-                      {expired ? (
-                        <button type="button" disabled={!canManage || !['synced', 'provisioning_failed'].includes(account.syncStatus) || busyAccountId === account.id} onClick={() => { void renewAccount(account); }}>
-                          {busyAccountId === account.id ? 'Renewing…' : 'Renew 30 days'}
-                        </button>
+                      {expired && account.manualAccess ? (
+                        <>
+                          <label htmlFor={`manual-term-${account.id}`}>Grant term</label>
+                          <select
+                            id={`manual-term-${account.id}`}
+                            value={manualExtensionTerms[account.id] ?? '30_days'}
+                            onChange={(event) => {
+                              const value = event.currentTarget.value;
+                              if (value === '30_days' || value === 'no_expiry') {
+                                setManualExtensionTerms((current) => ({ ...current, [account.id]: value }));
+                              }
+                            }}
+                            disabled={!canManage || busyAccountId === account.id}
+                          >
+                            <option value="30_days">30 days from today</option>
+                            <option value="no_expiry">No expiry</option>
+                          </select>
+                          <button
+                            type="button"
+                            disabled={!canManage || !['synced', 'provisioning_failed'].includes(account.syncStatus) || busyAccountId === account.id}
+                            onClick={() => { void extendManualAccess(account); }}
+                          >
+                            {busyAccountId === account.id ? 'Granting…' : 'Grant manual access'}
+                          </button>
+                          <small>Expired manual access can be restored without M-Pesa.</small>
+                        </>
+                      ) : awaitingPayment || expired ? (
+                        <small className="pppoe-row-error">A confirmed M-Pesa payment is required before this Monthly account can be enabled.</small>
                       ) : (
                         <button type="button" disabled={!canManage || !['synced', 'provisioning_failed'].includes(account.syncStatus) || busyAccountId === account.id} onClick={() => { void toggleAccount(account); }}>
                           {busyAccountId === account.id ? 'Updating…' : account.enabled ? 'Suspend' : 'Enable'}

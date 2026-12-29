@@ -47,7 +47,7 @@ Deno.serve(async (request: Request) => {
   if (body.action === 'list') {
     const [{ data: profiles, error: profilesError }, { data: accounts, error: accountsError }] = await Promise.all([
       service.from('pppoe_profiles').select('id,name,router_profile_name,upload_mbps,download_mbps,package_type,monthly_price_ksh,sync_status,last_error,created_at').order('created_at', { ascending: false }),
-      service.from('pppoe_accounts').select('id,customer_name,username,phone_number,profile_id,expires_at,enabled,sync_status,last_error,created_at').order('created_at', { ascending: false }),
+      service.from('pppoe_accounts').select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,created_at').order('created_at', { ascending: false }),
     ]);
     if (profilesError || accountsError) {
       console.error('Could not load PPPoE management records.', profilesError?.message, accountsError?.message);
@@ -66,6 +66,7 @@ Deno.serve(async (request: Request) => {
         packageType: profilesById.get(account.profile_id)?.package_type ?? 'unlimited',
         phoneNumber: account.phone_number,
         expiresAt: account.expires_at,
+        manualAccess: account.manual_access,
         enabled: account.enabled,
         syncStatus: account.sync_status,
         lastError: account.last_error,
@@ -135,16 +136,21 @@ Deno.serve(async (request: Request) => {
   if (body.action === 'create-account') {
     const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
     const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
-    const phoneNumber = normalizePhone(typeof body.phoneNumber === 'string' ? body.phoneNumber : '');
+    const rawPhoneNumber = typeof body.phoneNumber === 'string' ? body.phoneNumber : '';
+    const phoneNumber = normalizePhone(rawPhoneNumber);
     const password = typeof body.password === 'string' ? body.password : '';
     const profileId = typeof body.profileId === 'string' ? body.profileId : '';
+    const manualAccess = body.manualAccess === true;
+    const manualTerm = body.manualTerm === '30_days' || body.manualTerm === 'no_expiry' ? body.manualTerm : null;
     if (!customerName || customerName.length > 80 || /[\u0000-\u001f|]/.test(customerName)) {
       return json({ error: 'Enter a customer name of up to 80 characters.' }, 400);
     }
     if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(username)) {
       return json({ error: 'Username must be 3-32 characters and use letters, numbers, dots, underscores, or hyphens.' }, 400);
     }
-    if (!phoneNumber) return json({ error: 'Enter a valid Kenyan phone number for M-Pesa renewals.' }, 400);
+    if (!phoneNumber && (!manualAccess || rawPhoneNumber.trim())) {
+      return json({ error: 'Enter a valid Kenyan phone number for M-Pesa payments.' }, 400);
+    }
     if (!/^[A-Za-z0-9!#$%&*+,.?@^_-]{8,64}$/.test(password)) {
       return json({ error: 'Password must be 8-64 characters and use only letters, numbers, and !#$%&*+,.?@^_-.' }, 400);
     }
@@ -155,17 +161,25 @@ Deno.serve(async (request: Request) => {
     if (profileLookupError) return json({ error: 'Could not verify the selected PPPoE profile.' }, 503);
     if (!profile) return json({ error: 'The selected PPPoE profile was not found.' }, 404);
     if (profile.sync_status !== 'synced') return json({ error: 'Wait for this profile to sync to the MikroTik before assigning it.' }, 409);
+    if (manualAccess && profile.package_type !== 'monthly') {
+      return json({ error: 'Manual access without M-Pesa is only available for Monthly profiles.' }, 400);
+    }
+    if (manualAccess && !manualTerm) {
+      return json({ error: 'Choose a manual access term.' }, 400);
+    }
 
     const { data, error } = await service.from('pppoe_accounts').insert({
       customer_name: customerName,
       username,
-      phone_number: `+${phoneNumber}`,
+      phone_number: phoneNumber ? `+${phoneNumber}` : null,
       password,
       profile_id: profileId,
-      expires_at: profile.package_type === 'monthly'
+      manual_access: manualAccess,
+      enabled: profile.package_type !== 'monthly' || manualAccess,
+      expires_at: manualAccess && manualTerm === '30_days'
         ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
         : null,
-    }).select('id,customer_name,username,phone_number,profile_id,expires_at,enabled,sync_status,last_error,created_at').single();
+    }).select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,created_at').single();
     if (error || !data) {
       console.error('Could not create PPPoE account.', error?.message);
       return json(
@@ -175,21 +189,28 @@ Deno.serve(async (request: Request) => {
         error?.code === '23505' ? 409 : 503,
       );
     }
-    await audit(service, callerData.user.id, 'pppoe_account_created', { accountId: data.id, username, profileId });
+    await audit(service, callerData.user.id, 'pppoe_account_created', {
+      accountId: data.id,
+      username,
+      profileId,
+      manualAccess,
+      manualTerm: manualAccess ? manualTerm : null,
+    });
     return json({ account: toAccount(data, profile.name, profile.package_type) }, 201);
   }
 
   if (body.action === 'update-account') {
     const accountId = typeof body.accountId === 'string' ? body.accountId : '';
     const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
-    const phoneNumber = normalizePhone(typeof body.phoneNumber === 'string' ? body.phoneNumber : '');
+    const rawPhoneNumber = typeof body.phoneNumber === 'string' ? body.phoneNumber : '';
+    const phoneNumber = normalizePhone(rawPhoneNumber);
     const profileId = typeof body.profileId === 'string' ? body.profileId : '';
     const password = typeof body.password === 'string' ? body.password : '';
     if (!/^[0-9a-f-]{36}$/i.test(accountId)) return json({ error: 'Invalid PPPoE account.' }, 400);
     if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(username)) {
       return json({ error: 'Username must be 3-32 characters and use letters, numbers, dots, underscores, or hyphens.' }, 400);
     }
-    if (!phoneNumber) return json({ error: 'Enter a valid Kenyan phone number for M-Pesa renewals.' }, 400);
+    if (!phoneNumber && rawPhoneNumber.trim()) return json({ error: 'Enter a valid Kenyan phone number for M-Pesa payments.' }, 400);
     if (!/^[0-9a-f-]{36}$/i.test(profileId)) return json({ error: 'Choose a PPPoE profile.' }, 400);
     if (password && !/^[A-Za-z0-9!#$%&*+,.?@^_-]{8,64}$/.test(password)) {
       return json({ error: 'Password must be 8-64 characters and use only letters, numbers, and !#$%&*+,.?@^_-.' }, 400);
@@ -197,16 +218,20 @@ Deno.serve(async (request: Request) => {
 
     const [{ data: profile, error: profileError }, { data: account, error: accountError }] = await Promise.all([
       service.from('pppoe_profiles').select('id,name,package_type,sync_status').eq('id', profileId).maybeSingle(),
-      service.from('pppoe_accounts').select('id,username,profile_id,phone_number,enabled,sync_status').eq('id', accountId).maybeSingle(),
+      service.from('pppoe_accounts').select('id,username,profile_id,phone_number,expires_at,manual_access,enabled,sync_status').eq('id', accountId).maybeSingle(),
     ]);
     if (profileError || accountError) return json({ error: 'Could not verify the PPPoE account and profile.' }, 503);
     if (!profile) return json({ error: 'The selected PPPoE profile was not found.' }, 404);
     if (profile.sync_status !== 'synced') return json({ error: 'Wait for the selected profile to sync before assigning it.' }, 409);
     if (!account) return json({ error: 'PPPoE account was not found.' }, 404);
+    if (!phoneNumber && !account.manual_access) {
+      return json({ error: 'Enter a valid Kenyan phone number for M-Pesa payments.' }, 400);
+    }
+    const normalizedPhoneNumber = phoneNumber ? `+${phoneNumber}` : null;
     if (!['synced', 'provisioning_failed'].includes(account.sync_status)) {
       return json({ error: 'Wait for the current router update to finish before changing this account.' }, 409);
     }
-    if (account.profile_id !== profileId || account.phone_number !== `+${phoneNumber}`) {
+    if (account.profile_id !== profileId || account.phone_number !== normalizedPhoneNumber) {
       const { data: pendingPayment, error: pendingPaymentError } = await service.from('transactions')
         .select('id')
         .eq('pppoe_account_id', accountId)
@@ -217,23 +242,41 @@ Deno.serve(async (request: Request) => {
       if (pendingPayment) return json({ error: 'Wait for the pending PPPoE renewal payment to finish before changing this account profile or phone.' }, 409);
     }
 
+    let currentPackageType: string | null = null;
+    if (account.profile_id !== profileId) {
+      const { data: currentProfile, error: currentProfileError } = await service.from('pppoe_profiles')
+        .select('package_type').eq('id', account.profile_id).maybeSingle();
+      if (currentProfileError || !currentProfile) return json({ error: 'Could not verify the current PPPoE profile.' }, 503);
+      currentPackageType = currentProfile.package_type;
+    }
+
     const update: Record<string, unknown> = {
       username,
-      phone_number: `+${phoneNumber}`,
+      phone_number: normalizedPhoneNumber,
       profile_id: profileId,
       sync_status: 'pending',
       claimed_at: null,
       last_error: null,
     };
-    if (account.profile_id !== profileId) {
-      update.expires_at = profile.package_type === 'monthly'
-        ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
-        : null;
+    if (profile.package_type === 'monthly') {
+      const expiry = account.expires_at ? Date.parse(account.expires_at) : Number.NaN;
+      if (account.profile_id !== profileId && currentPackageType !== 'monthly') {
+        update.expires_at = null;
+        update.enabled = false;
+        update.manual_access = false;
+      } else if (account.manual_access) {
+        if (account.expires_at && (!Number.isFinite(expiry) || expiry <= Date.now())) update.enabled = false;
+      } else if (!Number.isFinite(expiry) || expiry <= Date.now()) {
+        update.enabled = false;
+      }
+    } else if (account.profile_id !== profileId) {
+      update.expires_at = null;
+      update.manual_access = false;
     }
     if (password) update.password = password;
     const { data, error } = await service.from('pppoe_accounts').update(update).eq('id', accountId)
       .eq('sync_status', account.sync_status)
-      .select('id,customer_name,username,phone_number,profile_id,expires_at,enabled,sync_status,last_error,created_at').maybeSingle();
+      .select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,created_at').maybeSingle();
     if (error || !data) {
       console.error('Could not update PPPoE account.', error?.message);
       if (!error && !data) return json({ error: 'The router update started before your change was saved. Refresh the list and try again.' }, 409);
@@ -254,7 +297,7 @@ Deno.serve(async (request: Request) => {
       return json({ error: 'Invalid PPPoE account status request.' }, 400);
     }
     const { data: account, error: accountError } = await service.from('pppoe_accounts')
-      .select('id,username,profile_id,expires_at,enabled,sync_status').eq('id', accountId).maybeSingle();
+      .select('id,username,profile_id,expires_at,manual_access,enabled,sync_status').eq('id', accountId).maybeSingle();
     if (accountError) return json({ error: 'Could not verify the PPPoE account.' }, 503);
     if (!account) return json({ error: 'PPPoE account was not found.' }, 404);
     if (!['synced', 'provisioning_failed'].includes(account.sync_status)) {
@@ -263,8 +306,13 @@ Deno.serve(async (request: Request) => {
     const { data: profile, error: profileError } = await service.from('pppoe_profiles')
       .select('name,package_type').eq('id', account.profile_id).maybeSingle();
     if (profileError || !profile) return json({ error: 'Could not load the account’s PPPoE profile.' }, 503);
-    if (enabled && profile.package_type === 'monthly' && account.expires_at && Date.parse(account.expires_at) <= Date.now()) {
-      return json({ error: 'This Monthly package has expired. Use Renew 30 days to restore access.' }, 409);
+    if (enabled && profile.package_type === 'monthly') {
+      if (account.manual_access && account.expires_at && Date.parse(account.expires_at) <= Date.now()) {
+        return json({ error: 'This manual access term has expired. Grant another manual term before enabling the account.' }, 409);
+      }
+      if (!account.manual_access && (!account.expires_at || Date.parse(account.expires_at) <= Date.now())) {
+        return json({ error: 'A Monthly account can be enabled only after a confirmed M-Pesa payment.' }, 409);
+      }
     }
     if (account.enabled === enabled) return json({ error: `This PPPoE account is already ${enabled ? 'active' : 'suspended'}.` }, 409);
     const { data, error } = await service.from('pppoe_accounts').update({
@@ -273,7 +321,7 @@ Deno.serve(async (request: Request) => {
       claimed_at: null,
       last_error: null,
     }).eq('id', accountId).eq('sync_status', account.sync_status)
-      .select('id,customer_name,username,phone_number,profile_id,expires_at,enabled,sync_status,last_error,created_at').maybeSingle();
+      .select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,created_at').maybeSingle();
     if (error || !data) {
       console.error('Could not change PPPoE account status.', error?.message);
       if (!error && !data) return json({ error: 'The router update started before the status change was saved. Refresh the list and try again.' }, 409);
@@ -283,23 +331,30 @@ Deno.serve(async (request: Request) => {
     return json({ account: toAccount(data, profile.name, profile.package_type) }, 200);
   }
 
-  if (body.action === 'renew-account') {
+  if (body.action === 'extend-manual-account') {
     const accountId = typeof body.accountId === 'string' ? body.accountId : '';
+    const manualTerm = body.manualTerm === '30_days' || body.manualTerm === 'no_expiry' ? body.manualTerm : null;
     if (!/^[0-9a-f-]{36}$/i.test(accountId)) return json({ error: 'Invalid PPPoE account.' }, 400);
+    if (!manualTerm) return json({ error: 'Choose a manual access term.' }, 400);
+
     const { data: account, error: accountError } = await service.from('pppoe_accounts')
-      .select('id,username,profile_id,expires_at,sync_status').eq('id', accountId).maybeSingle();
+      .select('id,username,profile_id,expires_at,manual_access,sync_status')
+      .eq('id', accountId).maybeSingle();
     if (accountError) return json({ error: 'Could not verify the PPPoE account.' }, 503);
     if (!account) return json({ error: 'PPPoE account was not found.' }, 404);
+    if (!account.manual_access || !account.expires_at || Date.parse(account.expires_at) > Date.now()) {
+      return json({ error: 'Only expired, time-limited manual accounts can be extended.' }, 409);
+    }
     if (!['synced', 'provisioning_failed'].includes(account.sync_status)) {
-      return json({ error: 'Wait for the current router update to finish before renewing this account.' }, 409);
+      return json({ error: 'Wait for the current router update to finish before extending manual access.' }, 409);
     }
 
     const { data: profile, error: profileError } = await service.from('pppoe_profiles')
-      .select('name,package_type').eq('id', account.profile_id).maybeSingle();
+      .select('name,package_type,sync_status').eq('id', account.profile_id).maybeSingle();
     if (profileError || !profile) return json({ error: 'Could not load the account’s PPPoE profile.' }, 503);
-    if (profile.package_type !== 'monthly' || !account.expires_at || Date.parse(account.expires_at) > Date.now()) {
-      return json({ error: 'Only expired Monthly accounts can be renewed.' }, 409);
-    }
+    if (profile.package_type !== 'monthly') return json({ error: 'Manual access extensions are only available for Monthly profiles.' }, 409);
+    if (profile.sync_status !== 'synced') return json({ error: 'Wait for the PPPoE profile to sync before granting more manual access.' }, 409);
+
     const { data: pendingPayment, error: pendingPaymentError } = await service.from('transactions')
       .select('id')
       .eq('pppoe_account_id', accountId)
@@ -307,22 +362,36 @@ Deno.serve(async (request: Request) => {
       .eq('status', 'processing')
       .maybeSingle();
     if (pendingPaymentError) return json({ error: 'Could not verify pending PPPoE payments.' }, 503);
-    if (pendingPayment) return json({ error: 'Wait for the pending M-Pesa renewal payment to finish before manually renewing this account.' }, 409);
-    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    if (pendingPayment) return json({ error: 'Wait for the pending M-Pesa payment to finish before extending this account.' }, 409);
+
+    const expiresAt = manualTerm === '30_days'
+      ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
+      : null;
     const { data, error } = await service.from('pppoe_accounts').update({
-      enabled: true,
       expires_at: expiresAt,
+      manual_access: true,
+      enabled: true,
       sync_status: 'pending',
       claimed_at: null,
       last_error: null,
-    }).eq('id', accountId).eq('sync_status', account.sync_status)
-      .select('id,customer_name,username,phone_number,profile_id,expires_at,enabled,sync_status,last_error,created_at').maybeSingle();
+    }).eq('id', accountId)
+      .eq('manual_access', true)
+      .eq('expires_at', account.expires_at)
+      .eq('sync_status', account.sync_status)
+      .select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,created_at')
+      .maybeSingle();
     if (error || !data) {
-      console.error('Could not renew PPPoE account.', error?.message);
-      if (!error && !data) return json({ error: 'The router update started before renewal was saved. Refresh the list and try again.' }, 409);
-      return json({ error: 'PPPoE account could not be renewed.' }, 503);
+      console.error('Could not extend manual PPPoE access.', error?.message);
+      if (!error && !data) return json({ error: 'The router update started before the manual access grant was saved. Refresh the list and try again.' }, 409);
+      return json({ error: 'Manual PPPoE access could not be extended.' }, 503);
     }
-    await audit(service, callerData.user.id, 'pppoe_account_renewed', { accountId, username: account.username });
+    await audit(service, callerData.user.id, 'pppoe_account_updated', {
+      accountId,
+      username: account.username,
+      manualAccessExtension: true,
+      manualTerm,
+      expiresAt,
+    });
     return json({ account: toAccount(data, profile.name, profile.package_type) }, 200);
   }
 
@@ -373,6 +442,7 @@ function toAccount(account: {
   phone_number: string | null;
   profile_id: string;
   expires_at: string | null;
+  manual_access: boolean;
   enabled: boolean;
   sync_status: string;
   last_error: string | null;
@@ -387,6 +457,7 @@ function toAccount(account: {
     packageType,
     phoneNumber: account.phone_number,
     expiresAt: account.expires_at,
+    manualAccess: account.manual_access,
     enabled: account.enabled,
     syncStatus: account.sync_status,
     lastError: account.last_error,

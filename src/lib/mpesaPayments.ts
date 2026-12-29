@@ -87,14 +87,14 @@ export async function startMpesaPayment(
   return data as MpesaPaymentStart;
 }
 
-export async function startPppoeRenewal(phone: string): Promise<MpesaPaymentStart> {
+export async function startPppoePaymentPrompt(phone: string): Promise<MpesaPaymentStart> {
   if (!supabase) throw new Error('Payment service is not configured.');
   const { data, error } = await supabase.functions.invoke('mpesa-stk-push', {
     body: { action: 'pppoe-renewal', phone },
   });
   if (error) throw new Error(await functionErrorMessage(error, 'Could not contact the payment service.'));
   if (!data || typeof data.receiptCode !== 'string' || data.status !== 'processing') {
-    throw new Error(typeof data?.error === 'string' ? data.error : 'PPPoE renewal payment could not be started.');
+    throw new Error(typeof data?.error === 'string' ? data.error : 'PPPoE payment prompt could not be started.');
   }
   return data as MpesaPaymentStart;
 }

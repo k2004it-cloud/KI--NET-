@@ -33,6 +33,7 @@ import type {
   MpesaTransaction,
   VoucherCodeRecord,
   PppoeAccount,
+  PppoeManualTerm,
   PppoePackageType,
   PppoeProfile,
   IspOperationsData,
@@ -85,11 +86,11 @@ interface AdminBillingViewProps {
   onLoadPppoeManagement: () => Promise<unknown>;
   onCreatePppoeProfile: (name: string, uploadMbps: number, downloadMbps: number, packageType: PppoePackageType, monthlyPriceKsh: number | null) => Promise<PppoeProfile>;
   onUpdatePppoeProfilePrice: (profileId: string, monthlyPriceKsh: number) => Promise<PppoeProfile>;
-  onCreatePppoeAccount: (input: { customerName: string; username: string; phoneNumber: string; password: string; profileId: string }) => Promise<PppoeAccount>;
+  onCreatePppoeAccount: (input: { customerName: string; username: string; phoneNumber: string; password: string; profileId: string; manualAccess: boolean; manualTerm: PppoeManualTerm }) => Promise<PppoeAccount>;
   onUpdatePppoeAccount: (accountId: string, username: string, phoneNumber: string, profileId: string, password: string) => Promise<PppoeAccount>;
   onSetPppoeAccountEnabled: (accountId: string, enabled: boolean) => Promise<PppoeAccount>;
-  onRenewPppoeAccount: (accountId: string) => Promise<PppoeAccount>;
-  onStartPppoeRenewal: (phone: string) => Promise<MpesaPaymentStart>;
+  onExtendManualPppoeAccount: (accountId: string, manualTerm: PppoeManualTerm) => Promise<PppoeAccount>;
+  onStartPppoePaymentPrompt: (phone: string) => Promise<MpesaPaymentStart>;
   onGetPaymentStatus: (receiptCode: string) => Promise<MpesaPaymentStatus>;
   onLoadAdminAccounts: () => Promise<void>;
   onCreateAdminAccount: (username: string, password: string) => Promise<void>;
@@ -219,8 +220,8 @@ export function AdminBillingView({
   onCreatePppoeAccount,
   onUpdatePppoeAccount,
   onSetPppoeAccountEnabled,
-  onRenewPppoeAccount,
-  onStartPppoeRenewal,
+  onExtendManualPppoeAccount,
+  onStartPppoePaymentPrompt,
   onGetPaymentStatus,
   onLoadAdminAccounts,
   onCreateAdminAccount,
@@ -591,8 +592,8 @@ export function AdminBillingView({
             onCreateAccount={onCreatePppoeAccount}
             onUpdateAccount={onUpdatePppoeAccount}
             onSetAccountEnabled={onSetPppoeAccountEnabled}
-            onRenewAccount={onRenewPppoeAccount}
-            onStartRenewalPrompt={onStartPppoeRenewal}
+            onExtendManualAccount={onExtendManualPppoeAccount}
+            onStartPaymentPrompt={onStartPppoePaymentPrompt}
             onGetPaymentStatus={onGetPaymentStatus}
           />}
 
