@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Copy, Network, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Copy, Network, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import type { MpesaPaymentStart, MpesaPaymentStatus } from '../lib/mpesaPayments';
 import type { PppoeAccount, PppoeManualTerm, PppoePackageType, PppoeProfile, PppoeSyncStatus } from '../types/aura';
 
@@ -19,7 +19,7 @@ interface PppoeManagementViewProps {
   canManage: boolean;
   onLoad: () => Promise<unknown>;
   onCreateProfile: (name: string, uploadMbps: number, downloadMbps: number, packageType: PppoePackageType, monthlyPriceKsh: number | null) => Promise<PppoeProfile>;
-  onUpdateProfilePrice: (profileId: string, monthlyPriceKsh: number) => Promise<PppoeProfile>;
+  onUpdateProfile: (profileId: string, uploadMbps: number, downloadMbps: number, monthlyPriceKsh: number | null) => Promise<PppoeProfile>;
   onCreateAccount: (input: {
     customerName: string;
     username: string;
@@ -32,6 +32,7 @@ interface PppoeManagementViewProps {
   onUpdateAccount: (accountId: string, username: string, phoneNumber: string, profileId: string, password: string) => Promise<PppoeAccount>;
   onSetAccountEnabled: (accountId: string, enabled: boolean) => Promise<PppoeAccount>;
   onExtendManualAccount: (accountId: string, manualTerm: PppoeManualTerm) => Promise<PppoeAccount>;
+  onRemoveAccount: (accountId: string) => Promise<PppoeAccount>;
   onStartPaymentPrompt: (phone: string) => Promise<MpesaPaymentStart>;
   onGetPaymentStatus: (receiptCode: string) => Promise<MpesaPaymentStatus>;
 }
@@ -77,7 +78,7 @@ function packageTermLabel(packageType: PppoePackageType) {
 function syncErrorMessage(reason: string | null) {
   if (reason === 'profile_error') return 'MikroTik could not create or update this PPP profile.';
   if (reason === 'user_error') return 'MikroTik could not create or update this PPP secret. Check for an existing username.';
-  if (reason === 'routeros_error') return 'MikroTik reported a provisioning error.';
+  if (reason === 'routeros_error') return 'MikroTik reported a provisioning or removal error.';
   return '';
 }
 
@@ -87,11 +88,12 @@ export function PppoeManagementView({
   canManage,
   onLoad,
   onCreateProfile,
-  onUpdateProfilePrice,
+  onUpdateProfile,
   onCreateAccount,
   onUpdateAccount,
   onSetAccountEnabled,
   onExtendManualAccount,
+  onRemoveAccount,
   onStartPaymentPrompt,
   onGetPaymentStatus,
 }: PppoeManagementViewProps) {
@@ -113,7 +115,7 @@ export function PppoeManagementView({
   const [editingPhoneNumber, setEditingPhoneNumber] = useState('');
   const [editingProfileId, setEditingProfileId] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  const [profileDrafts, setProfileDrafts] = useState<Record<string, { uploadMbps: string; downloadMbps: string; monthlyPriceKsh: string }>>({});
   const [message, setMessage] = useState('');
   const [isError, setIsError] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -217,6 +219,7 @@ export function PppoeManagementView({
         }
       }
     };
+
     void poll();
     timer = window.setInterval(() => { void poll(); }, 5000);
     return () => {
@@ -226,7 +229,7 @@ export function PppoeManagementView({
   }, [onGetPaymentStatus, onLoad, pendingPromptIsInitialPayment, pendingPromptReceipt]);
 
   const hasPendingSync = profiles.some((profile) => profile.syncStatus !== 'synced')
-    || accounts.some((account) => account.syncStatus !== 'synced');
+    || accounts.some((account) => account.deletionRequestedAt || account.syncStatus !== 'synced');
   const renewalPromptInFlight = renewalPrompt
     ? ['starting', 'processing', 'pending'].includes(renewalPrompt.state)
     : false;
@@ -349,9 +352,21 @@ export function PppoeManagementView({
     }
   };
 
-  const saveProfilePrice = async (profile: PppoeProfile) => {
-    const price = Number(priceDrafts[profile.id] ?? profile.monthlyPriceKsh ?? 0);
-    if (!Number.isInteger(price) || price < 1 || price > 250_000) {
+  const saveProfile = async (profile: PppoeProfile) => {
+    const draft = profileDrafts[profile.id];
+    const upload = Number(draft?.uploadMbps ?? profile.uploadMbps);
+    const download = Number(draft?.downloadMbps ?? profile.downloadMbps);
+    const speedsChanged = upload !== profile.uploadMbps || download !== profile.downloadMbps;
+    const price = profile.packageType === 'monthly'
+      ? Number(draft?.monthlyPriceKsh ?? profile.monthlyPriceKsh ?? '')
+      : null;
+    if (!Number.isInteger(upload) || upload < 1 || upload > 1000
+      || !Number.isInteger(download) || download < 1 || download > 1000) {
+      setIsError(true);
+      setMessage('Upload and download speeds must be whole numbers from 1 to 1000 Mbps.');
+      return;
+    }
+    if (profile.packageType === 'monthly' && (!Number.isInteger(price) || !price || price < 1 || price > 250_000)) {
       setIsError(true);
       setMessage('Enter a Monthly price from KSh 1 to KSh 250,000.');
       return;
@@ -360,12 +375,18 @@ export function PppoeManagementView({
     setIsError(false);
     setMessage('');
     try {
-      await onUpdateProfilePrice(profile.id, price);
-      setPriceDrafts((current) => ({ ...current, [profile.id]: String(price) }));
-      setMessage(`Monthly price for "${profile.name}" saved.`);
+      await onUpdateProfile(profile.id, upload, download, price);
+      setProfileDrafts((current) => {
+        const updated = { ...current };
+        delete updated[profile.id];
+        return updated;
+      });
+      setMessage(speedsChanged
+        ? `Profile "${profile.name}" saved. Speed changes are queued for router sync.`
+        : `Profile "${profile.name}" saved.`);
     } catch (reason) {
       setIsError(true);
-      setMessage(reason instanceof Error ? reason.message : 'Monthly PPPoE price could not be saved.');
+      setMessage(reason instanceof Error ? reason.message : 'PPPoE profile could not be saved.');
     } finally {
       setBusyAccountId('');
     }
@@ -445,6 +466,24 @@ export function PppoeManagementView({
     }
   };
 
+  const removeAccount = async (account: PppoeAccount) => {
+    if (!account.deletionRequestedAt && !window.confirm(
+      `Remove ${account.username} from PPPoE access? Confirm the K NET PPPoE removal worker and its scheduler are installed on the router. It will disconnect the account and remove its saved secret; billing history will be retained.`,
+    )) return;
+    setBusyAccountId(account.id);
+    setIsError(false);
+    setMessage('');
+    try {
+      await onRemoveAccount(account.id);
+      setMessage(`Removal for "${account.username}" is queued. The account will disappear after the router confirms the secret was removed.`);
+    } catch (reason) {
+      setIsError(true);
+      setMessage(reason instanceof Error ? reason.message : 'PPPoE account removal could not be queued.');
+    } finally {
+      setBusyAccountId('');
+    }
+  };
+
   const retryRenewalPromptCheck = () => {
     setRenewalPrompt((current) => current?.state === 'pending'
       ? { ...current, state: 'processing', message: 'Checking payment status…' }
@@ -466,7 +505,6 @@ export function PppoeManagementView({
   return (
     <section className="pppoe-admin-view">
       {!canManage && <p className="pppoe-admin-message is-error" role="alert">PPPoE management requires a connected production or staging Supabase project and admin access.</p>}
-      <p className="pppoe-admin-info" role="note">MikroTik must already have a PPPoE server running on a bridge that includes the customer ports. This page syncs profiles and accounts; it does not configure router ports or enable the PPPoE server.</p>
       {message && <p className={`pppoe-admin-message${isError ? ' is-error' : ''}`} role={isError ? 'alert' : 'status'}>{message}</p>}
 
       {issuedCredential && (
@@ -597,24 +635,76 @@ export function PppoeManagementView({
           {profiles.map((profile) => (
             <article className="pppoe-profile-row" key={profile.id}>
               <div><strong>{profile.name}</strong><small>{profile.uploadMbps} Mbps upload · {profile.downloadMbps} Mbps download · {packageTermLabel(profile.packageType)}{profile.packageType === 'monthly' ? profile.monthlyPriceKsh === null ? ' · Price not set' : ` · KSh ${profile.monthlyPriceKsh.toLocaleString('en-KE')}` : ''}</small></div>
-              {profile.packageType === 'monthly' && (
-                <div className="pppoe-price-editor">
-                  <label htmlFor={`pppoe-price-${profile.id}`}>Monthly price (KSh)</label>
+              <div className="pppoe-price-editor">
+                <label htmlFor={`pppoe-upload-${profile.id}`}>
+                  Upload speed (Mbps)
                   <input
-                    id={`pppoe-price-${profile.id}`}
+                    id={`pppoe-upload-${profile.id}`}
                     type="number"
                     min="1"
-                    max="250000"
+                    max="1000"
                     step="1"
-                    value={priceDrafts[profile.id] ?? (profile.monthlyPriceKsh === null ? '' : String(profile.monthlyPriceKsh))}
-                    onChange={(event) => setPriceDrafts((current) => ({ ...current, [profile.id]: event.target.value }))}
-                    aria-label={`Monthly price for ${profile.name}`}
+                    value={profileDrafts[profile.id]?.uploadMbps ?? String(profile.uploadMbps)}
+                    onChange={(event) => setProfileDrafts((current) => ({
+                      ...current,
+                      [profile.id]: {
+                        uploadMbps: event.target.value,
+                        downloadMbps: current[profile.id]?.downloadMbps ?? String(profile.downloadMbps),
+                        monthlyPriceKsh: current[profile.id]?.monthlyPriceKsh ?? String(profile.monthlyPriceKsh ?? ''),
+                      },
+                    }))}
+                    aria-label={`Upload speed for ${profile.name}`}
+                    disabled={!canManage || busyAccountId === profile.id || !['synced', 'provisioning_failed'].includes(profile.syncStatus)}
                   />
-                  <button type="button" disabled={!canManage || busyAccountId === profile.id} onClick={() => { void saveProfilePrice(profile); }}>
-                    {busyAccountId === profile.id ? 'Saving…' : 'Save price'}
-                  </button>
-                </div>
-              )}
+                </label>
+                <label htmlFor={`pppoe-download-${profile.id}`}>
+                  Download speed (Mbps)
+                  <input
+                    id={`pppoe-download-${profile.id}`}
+                    type="number"
+                    min="1"
+                    max="1000"
+                    step="1"
+                    value={profileDrafts[profile.id]?.downloadMbps ?? String(profile.downloadMbps)}
+                    onChange={(event) => setProfileDrafts((current) => ({
+                      ...current,
+                      [profile.id]: {
+                        uploadMbps: current[profile.id]?.uploadMbps ?? String(profile.uploadMbps),
+                        downloadMbps: event.target.value,
+                        monthlyPriceKsh: current[profile.id]?.monthlyPriceKsh ?? String(profile.monthlyPriceKsh ?? ''),
+                      },
+                    }))}
+                    aria-label={`Download speed for ${profile.name}`}
+                    disabled={!canManage || busyAccountId === profile.id || !['synced', 'provisioning_failed'].includes(profile.syncStatus)}
+                  />
+                </label>
+                {profile.packageType === 'monthly' && (
+                  <label htmlFor={`pppoe-price-${profile.id}`}>
+                    Monthly price (KSh)
+                    <input
+                      id={`pppoe-price-${profile.id}`}
+                      type="number"
+                      min="1"
+                      max="250000"
+                      step="1"
+                      value={profileDrafts[profile.id]?.monthlyPriceKsh ?? String(profile.monthlyPriceKsh ?? '')}
+                      onChange={(event) => setProfileDrafts((current) => ({
+                        ...current,
+                        [profile.id]: {
+                          uploadMbps: current[profile.id]?.uploadMbps ?? String(profile.uploadMbps),
+                          downloadMbps: current[profile.id]?.downloadMbps ?? String(profile.downloadMbps),
+                          monthlyPriceKsh: event.target.value,
+                        },
+                      }))}
+                      aria-label={`Monthly price for ${profile.name}`}
+                      disabled={!canManage || busyAccountId === profile.id || !['synced', 'provisioning_failed'].includes(profile.syncStatus)}
+                    />
+                  </label>
+                )}
+                <button type="button" disabled={!canManage || busyAccountId === profile.id || !['synced', 'provisioning_failed'].includes(profile.syncStatus)} onClick={() => { void saveProfile(profile); }}>
+                  {busyAccountId === profile.id ? 'Saving…' : 'Save profile'}
+                </button>
+              </div>
               <span className={`pppoe-status ${statusClass(profile.syncStatus)}`}>{statusLabel(profile.syncStatus)}</span>
               {profile.lastError && <small className="pppoe-row-error">{syncErrorMessage(profile.lastError)}</small>}
               {isSyncDelayed(profile.syncStatus, profile.createdAt, currentTime) && (
@@ -634,7 +724,8 @@ export function PppoeManagementView({
           {accounts.map((account) => {
             const expired = isExpired(account, currentTime);
             const awaitingPayment = isAwaitingInitialPayment(account);
-            const canPromptPayment = !account.manualAccess
+            const canPromptPayment = !account.deletionRequestedAt
+              && !account.manualAccess
               && (account.syncStatus === 'synced'
                 || (!awaitingPayment && account.syncStatus === 'provisioning_failed'));
             return (
@@ -654,10 +745,21 @@ export function PppoeManagementView({
                       ? `Expires ${new Date(account.expiresAt).toLocaleDateString('en-KE')}`
                       : account.packageType === 'unlimited' ? 'No expiry' : 'Expiry not set'}</small>
                 </div>
-                <span className={`pppoe-status ${statusClass(account.syncStatus, account.enabled, expired, awaitingPayment)}`}>{statusLabel(account.syncStatus, account.enabled, expired, awaitingPayment)}</span>
+                <span className={`pppoe-status ${account.deletionRequestedAt
+                  ? account.syncStatus === 'provisioning_failed' ? 'is-error' : 'is-pending'
+                  : statusClass(account.syncStatus, account.enabled, expired, awaitingPayment)}`}>
+                  {account.deletionRequestedAt
+                    ? account.syncStatus === 'provisioning_failed' ? 'Removal sync failed' : 'Removing from router'
+                    : statusLabel(account.syncStatus, account.enabled, expired, awaitingPayment)}
+                </span>
+                {account.deletionRequestedAt && <small className="pppoe-row-error">Access removal is in progress. Router confirmation is required before this account is hidden; billing history is retained.</small>}
                 {account.lastError && <small className="pppoe-row-error">{syncErrorMessage(account.lastError)}</small>}
-                {isSyncDelayed(account.syncStatus, account.createdAt, currentTime) && (
-                  <small className="pppoe-row-error">No router confirmation after 2 minutes. Check the sync scheduler and WinBox logs for K NET PPPoE messages.</small>
+                {isSyncDelayed(account.syncStatus, account.deletionRequestedAt ?? account.createdAt, currentTime) && (
+                  <small className="pppoe-row-error">
+                    {account.deletionRequestedAt
+                      ? 'No router removal confirmation after 2 minutes. Check the PPPoE removal worker and WinBox logs for K NET PPPoE removal messages.'
+                      : 'No router confirmation after 2 minutes. Check the sync scheduler and WinBox logs for K NET PPPoE messages.'}
+                  </small>
                 )}
                 {renewalPrompt?.accountId === account.id && (
                   <div className="pppoe-renewal-status" role="status" aria-live="polite">
@@ -687,6 +789,15 @@ export function PppoeManagementView({
                       <input aria-label={`New password for ${account.username}`} type="password" autoComplete="new-password" minLength={8} maxLength={64} placeholder="New password (optional)" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} disabled={busyAccountId === account.id} />
                       <button type="button" disabled={busyAccountId === account.id || !editingProfileId || !editingUsername.trim()} onClick={() => { void saveAccount(account); }}>{busyAccountId === account.id ? 'Saving…' : 'Save update'}</button>
                       <button type="button" onClick={() => { setEditingId(''); setNewPassword(''); }}>Cancel</button>
+                    </>
+                  ) : account.deletionRequestedAt ? (
+                    <>
+                      <small>Router removal is pending.</small>
+                      {account.syncStatus === 'provisioning_failed' && (
+                        <button type="button" disabled={!canManage || busyAccountId === account.id} onClick={() => { void removeAccount(account); }}>
+                          {busyAccountId === account.id ? 'Queueing…' : 'Retry removal'}
+                        </button>
+                      )}
                     </>
                   ) : (
                     <>
@@ -743,6 +854,13 @@ export function PppoeManagementView({
                           {busyAccountId === account.id ? 'Updating…' : account.enabled ? 'Suspend' : 'Enable'}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        disabled={!canManage || !['synced', 'provisioning_failed'].includes(account.syncStatus) || busyAccountId === account.id}
+                        onClick={() => { void removeAccount(account); }}
+                      >
+                        <Trash2 size={13} /> Remove account
+                      </button>
                     </>
                   )}
                 </div>

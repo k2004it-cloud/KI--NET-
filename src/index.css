@@ -6152,21 +6152,23 @@
 }
 
 .pppoe-price-editor {
-  display: flex;
+  display: grid;
   grid-column: 1 / -1;
-  flex-wrap: wrap;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   align-items: end;
   gap: 7px;
 }
 
 .pppoe-price-editor label {
-  flex-basis: 100%;
+  display: grid;
+  gap: 4px;
   color: #a9bfd5;
   font-size: 10px;
 }
 
 .pppoe-price-editor input {
-  width: min(100%, 180px);
+  width: 100%;
+  min-width: 0;
   min-height: 34px;
   padding: 0 9px;
   border: 1px solid rgba(78, 143, 192, 0.58);

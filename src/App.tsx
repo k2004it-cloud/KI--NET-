@@ -30,9 +30,10 @@ import {
   createPppoeProfile as createPppoeProfileInSupabase,
   extendManualPppoeAccount as extendManualPppoeAccountInSupabase,
   loadPppoeManagement,
+  removePppoeAccount as removePppoeAccountInSupabase,
   setPppoeAccountEnabled as setPppoeAccountEnabledInSupabase,
   updatePppoeAccount as updatePppoeAccountInSupabase,
-  updatePppoeProfilePrice as updatePppoeProfilePriceInSupabase,
+  updatePppoeProfile as updatePppoeProfileInSupabase,
 } from './lib/pppoeRepository';
 import {
   changeAdminPassword as changeAdminPasswordInSupabase,
@@ -565,10 +566,21 @@ export default function App() {
     return profile;
   };
 
-  const updatePppoeProfilePrice = async (profileId: string, monthlyPriceKsh: number) => {
-    const profile = await updatePppoeProfilePriceInSupabase(profileId, monthlyPriceKsh);
+  const updatePppoeProfile = async (
+    profileId: string,
+    uploadMbps: number,
+    downloadMbps: number,
+    monthlyPriceKsh: number | null,
+  ) => {
+    const profile = await updatePppoeProfileInSupabase(profileId, uploadMbps, downloadMbps, monthlyPriceKsh);
     setPppoeProfiles((current) => current.map((item) => item.id === profile.id ? profile : item));
     return profile;
+  };
+
+  const removePppoeAccount = async (accountId: string) => {
+    const account = await removePppoeAccountInSupabase(accountId);
+    setPppoeAccounts((current) => current.map((item) => item.id === account.id ? account : item));
+    return account;
   };
 
   const createPppoeAccount = async (input: {
@@ -712,11 +724,12 @@ export default function App() {
               onManagedAccountAction={manageManagedWifi}
               onLoadPppoeManagement={refreshPppoeManagement}
               onCreatePppoeProfile={createPppoeProfile}
-              onUpdatePppoeProfilePrice={updatePppoeProfilePrice}
+              onUpdatePppoeProfile={updatePppoeProfile}
               onCreatePppoeAccount={createPppoeAccount}
               onUpdatePppoeAccount={updatePppoeAccount}
               onSetPppoeAccountEnabled={setPppoeAccountEnabled}
               onExtendManualPppoeAccount={extendManualPppoeAccount}
+              onRemovePppoeAccount={removePppoeAccount}
               onStartPppoePaymentPrompt={startPppoePaymentPrompt}
               onGetPaymentStatus={getMpesaPaymentStatus}
               onLoadAdminAccounts={refreshAdminAccounts}

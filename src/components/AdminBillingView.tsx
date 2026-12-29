@@ -85,11 +85,12 @@ interface AdminBillingViewProps {
   ) => Promise<void>;
   onLoadPppoeManagement: () => Promise<unknown>;
   onCreatePppoeProfile: (name: string, uploadMbps: number, downloadMbps: number, packageType: PppoePackageType, monthlyPriceKsh: number | null) => Promise<PppoeProfile>;
-  onUpdatePppoeProfilePrice: (profileId: string, monthlyPriceKsh: number) => Promise<PppoeProfile>;
+  onUpdatePppoeProfile: (profileId: string, uploadMbps: number, downloadMbps: number, monthlyPriceKsh: number | null) => Promise<PppoeProfile>;
   onCreatePppoeAccount: (input: { customerName: string; username: string; phoneNumber: string; password: string; profileId: string; manualAccess: boolean; manualTerm: PppoeManualTerm }) => Promise<PppoeAccount>;
   onUpdatePppoeAccount: (accountId: string, username: string, phoneNumber: string, profileId: string, password: string) => Promise<PppoeAccount>;
   onSetPppoeAccountEnabled: (accountId: string, enabled: boolean) => Promise<PppoeAccount>;
   onExtendManualPppoeAccount: (accountId: string, manualTerm: PppoeManualTerm) => Promise<PppoeAccount>;
+  onRemovePppoeAccount: (accountId: string) => Promise<PppoeAccount>;
   onStartPppoePaymentPrompt: (phone: string) => Promise<MpesaPaymentStart>;
   onGetPaymentStatus: (receiptCode: string) => Promise<MpesaPaymentStatus>;
   onLoadAdminAccounts: () => Promise<void>;
@@ -216,11 +217,12 @@ export function AdminBillingView({
   onManagedAccountAction,
   onLoadPppoeManagement,
   onCreatePppoeProfile,
-  onUpdatePppoeProfilePrice,
+  onUpdatePppoeProfile,
   onCreatePppoeAccount,
   onUpdatePppoeAccount,
   onSetPppoeAccountEnabled,
   onExtendManualPppoeAccount,
+  onRemovePppoeAccount,
   onStartPppoePaymentPrompt,
   onGetPaymentStatus,
   onLoadAdminAccounts,
@@ -588,11 +590,12 @@ export function AdminBillingView({
             canManage={canManagePppoe}
             onLoad={onLoadPppoeManagement}
             onCreateProfile={onCreatePppoeProfile}
-            onUpdateProfilePrice={onUpdatePppoeProfilePrice}
+            onUpdateProfile={onUpdatePppoeProfile}
             onCreateAccount={onCreatePppoeAccount}
             onUpdateAccount={onUpdatePppoeAccount}
             onSetAccountEnabled={onSetPppoeAccountEnabled}
             onExtendManualAccount={onExtendManualPppoeAccount}
+            onRemoveAccount={onRemovePppoeAccount}
             onStartPaymentPrompt={onStartPppoePaymentPrompt}
             onGetPaymentStatus={onGetPaymentStatus}
           />}

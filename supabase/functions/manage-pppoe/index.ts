@@ -47,7 +47,7 @@ Deno.serve(async (request: Request) => {
   if (body.action === 'list') {
     const [{ data: profiles, error: profilesError }, { data: accounts, error: accountsError }] = await Promise.all([
       service.from('pppoe_profiles').select('id,name,router_profile_name,upload_mbps,download_mbps,package_type,monthly_price_ksh,sync_status,last_error,created_at').order('created_at', { ascending: false }),
-      service.from('pppoe_accounts').select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,created_at').order('created_at', { ascending: false }),
+      service.from('pppoe_accounts').select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,deletion_requested_at,created_at').is('deleted_at', null).order('created_at', { ascending: false }),
     ]);
     if (profilesError || accountsError) {
       console.error('Could not load PPPoE management records.', profilesError?.message, accountsError?.message);
@@ -70,6 +70,7 @@ Deno.serve(async (request: Request) => {
         enabled: account.enabled,
         syncStatus: account.sync_status,
         lastError: account.last_error,
+        deletionRequestedAt: account.deletion_requested_at,
         createdAt: account.created_at,
       })),
     }, 200);
@@ -112,24 +113,56 @@ Deno.serve(async (request: Request) => {
     return json({ profile: toProfile(data) }, 201);
   }
 
-  if (body.action === 'update-profile-price') {
+  if (body.action === 'update-profile') {
     const profileId = typeof body.profileId === 'string' ? body.profileId : '';
-    const monthlyPriceKsh = positiveInteger(body.monthlyPriceKsh);
+    const uploadMbps = positiveInteger(body.uploadMbps);
+    const downloadMbps = positiveInteger(body.downloadMbps);
+    const monthlyPriceKsh = body.monthlyPriceKsh === null ? null : positiveInteger(body.monthlyPriceKsh);
     if (!/^[0-9a-f-]{36}$/i.test(profileId)) return json({ error: 'Invalid PPPoE profile.' }, 400);
-    if (!monthlyPriceKsh || monthlyPriceKsh > 250_000) {
+    if (!uploadMbps || uploadMbps > 1000 || !downloadMbps || downloadMbps > 1000) {
+      return json({ error: 'Upload and download speeds must be whole numbers from 1 to 1000 Mbps.' }, 400);
+    }
+    const { data: current, error: currentError } = await service.from('pppoe_profiles')
+      .select('id,upload_mbps,download_mbps,package_type,sync_status')
+      .eq('id', profileId)
+      .maybeSingle();
+    if (currentError) return json({ error: 'Could not verify the PPPoE profile.' }, 503);
+    if (!current) return json({ error: 'PPPoE profile was not found.' }, 404);
+    if (!['synced', 'provisioning_failed'].includes(current.sync_status)) {
+      return json({ error: 'Wait for the current router profile update to finish before changing it.' }, 409);
+    }
+    if (current.package_type === 'monthly' && (!monthlyPriceKsh || monthlyPriceKsh > 250_000)) {
       return json({ error: 'Enter a Monthly price from KSh 1 to KSh 250,000.' }, 400);
     }
+
+    const speedsChanged = current.upload_mbps !== uploadMbps || current.download_mbps !== downloadMbps;
+    const updates: Record<string, unknown> = {
+      upload_mbps: uploadMbps,
+      download_mbps: downloadMbps,
+    };
+    if (current.package_type === 'monthly') updates.monthly_price_ksh = monthlyPriceKsh;
+    if (speedsChanged) {
+      updates.sync_status = 'pending';
+      updates.claimed_at = null;
+      updates.last_error = null;
+    }
     const { data, error } = await service.from('pppoe_profiles')
-      .update({ monthly_price_ksh: monthlyPriceKsh })
+      .update(updates)
       .eq('id', profileId)
-      .eq('package_type', 'monthly')
+      .eq('sync_status', current.sync_status)
       .select('id,name,router_profile_name,upload_mbps,download_mbps,package_type,monthly_price_ksh,sync_status,last_error,created_at')
       .maybeSingle();
     if (error || !data) {
-      if (error) console.error('Could not update PPPoE profile price.', error.message);
-      return json({ error: error ? 'PPPoE profile price could not be updated.' : 'Only Monthly PPPoE profile prices can be changed.' }, error ? 503 : 409);
+      if (error) console.error('Could not update PPPoE profile.', error.message);
+      return json({ error: error ? 'PPPoE profile could not be updated.' : 'The router began an update before this profile was saved. Refresh and try again.' }, error ? 503 : 409);
     }
-    await audit(service, callerData.user.id, 'pppoe_profile_price_updated', { profileId, monthlyPriceKsh });
+    await audit(service, callerData.user.id, 'pppoe_profile_updated', {
+      profileId,
+      uploadMbps,
+      downloadMbps,
+      monthlyPriceKsh,
+      speedsChanged,
+    });
     return json({ profile: toProfile(data) }, 200);
   }
 
@@ -179,7 +212,7 @@ Deno.serve(async (request: Request) => {
       expires_at: manualAccess && manualTerm === '30_days'
         ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
         : null,
-    }).select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,created_at').single();
+    }).select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,deletion_requested_at,created_at').single();
     if (error || !data) {
       console.error('Could not create PPPoE account.', error?.message);
       return json(
@@ -218,12 +251,13 @@ Deno.serve(async (request: Request) => {
 
     const [{ data: profile, error: profileError }, { data: account, error: accountError }] = await Promise.all([
       service.from('pppoe_profiles').select('id,name,package_type,sync_status').eq('id', profileId).maybeSingle(),
-      service.from('pppoe_accounts').select('id,username,profile_id,phone_number,expires_at,manual_access,enabled,sync_status').eq('id', accountId).maybeSingle(),
+      service.from('pppoe_accounts').select('id,username,profile_id,phone_number,expires_at,manual_access,enabled,sync_status,deletion_requested_at,deleted_at').eq('id', accountId).maybeSingle(),
     ]);
     if (profileError || accountError) return json({ error: 'Could not verify the PPPoE account and profile.' }, 503);
     if (!profile) return json({ error: 'The selected PPPoE profile was not found.' }, 404);
     if (profile.sync_status !== 'synced') return json({ error: 'Wait for the selected profile to sync before assigning it.' }, 409);
     if (!account) return json({ error: 'PPPoE account was not found.' }, 404);
+    if (account.deletion_requested_at || account.deleted_at) return json({ error: 'This PPPoE account is being removed and cannot be edited.' }, 409);
     if (!phoneNumber && !account.manual_access) {
       return json({ error: 'Enter a valid Kenyan phone number for M-Pesa payments.' }, 400);
     }
@@ -276,7 +310,7 @@ Deno.serve(async (request: Request) => {
     if (password) update.password = password;
     const { data, error } = await service.from('pppoe_accounts').update(update).eq('id', accountId)
       .eq('sync_status', account.sync_status)
-      .select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,created_at').maybeSingle();
+      .select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,deletion_requested_at,created_at').maybeSingle();
     if (error || !data) {
       console.error('Could not update PPPoE account.', error?.message);
       if (!error && !data) return json({ error: 'The router update started before your change was saved. Refresh the list and try again.' }, 409);
@@ -297,9 +331,10 @@ Deno.serve(async (request: Request) => {
       return json({ error: 'Invalid PPPoE account status request.' }, 400);
     }
     const { data: account, error: accountError } = await service.from('pppoe_accounts')
-      .select('id,username,profile_id,expires_at,manual_access,enabled,sync_status').eq('id', accountId).maybeSingle();
+      .select('id,username,profile_id,expires_at,manual_access,enabled,sync_status,deletion_requested_at,deleted_at').eq('id', accountId).maybeSingle();
     if (accountError) return json({ error: 'Could not verify the PPPoE account.' }, 503);
     if (!account) return json({ error: 'PPPoE account was not found.' }, 404);
+    if (account.deletion_requested_at || account.deleted_at) return json({ error: 'This PPPoE account is being removed and cannot be changed.' }, 409);
     if (!['synced', 'provisioning_failed'].includes(account.sync_status)) {
       return json({ error: 'Wait for the current router update to finish before changing this account.' }, 409);
     }
@@ -321,7 +356,7 @@ Deno.serve(async (request: Request) => {
       claimed_at: null,
       last_error: null,
     }).eq('id', accountId).eq('sync_status', account.sync_status)
-      .select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,created_at').maybeSingle();
+      .select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,deletion_requested_at,created_at').maybeSingle();
     if (error || !data) {
       console.error('Could not change PPPoE account status.', error?.message);
       if (!error && !data) return json({ error: 'The router update started before the status change was saved. Refresh the list and try again.' }, 409);
@@ -331,6 +366,48 @@ Deno.serve(async (request: Request) => {
     return json({ account: toAccount(data, profile.name, profile.package_type) }, 200);
   }
 
+  if (body.action === 'remove-account') {
+    const accountId = typeof body.accountId === 'string' ? body.accountId : '';
+    if (!/^[0-9a-f-]{36}$/i.test(accountId)) return json({ error: 'Invalid PPPoE account.' }, 400);
+    const { data: requestData, error: requestError } = await service.rpc('request_pppoe_account_deletion', {
+      p_account_id: accountId,
+    });
+    if (requestError) {
+      console.error('Could not queue PPPoE account removal.', requestError.message);
+      return json({ error: 'PPPoE account removal could not be queued.' }, 503);
+    }
+    const removal = Array.isArray(requestData) ? requestData[0] : requestData;
+    if (!removal) return json({ error: 'PPPoE account removal could not be queued.' }, 503);
+    if (removal.result === 'not_found') return json({ error: 'PPPoE account was not found.' }, 404);
+    if (removal.result === 'already_removed') return json({ error: 'This PPPoE account has already been removed.' }, 409);
+    if (removal.result === 'pending_payment') {
+      return json({ error: 'Wait for the pending M-Pesa payment to finish before removing this account.' }, 409);
+    }
+    if (removal.result === 'in_progress') {
+      return json({ error: 'Router removal or another account update is already in progress. Refresh the account list for its status.' }, 409);
+    }
+    if (removal.result !== 'queued') return json({ error: 'PPPoE account removal could not be queued.' }, 503);
+
+    await audit(service, callerData.user.id, 'pppoe_account_deletion_requested', {
+      accountId,
+      username: removal.username,
+      retry: removal.retried,
+    });
+    const { data, error } = await service.from('pppoe_accounts')
+      .select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,deletion_requested_at,created_at')
+      .eq('id', accountId).maybeSingle();
+    if (error || !data) return json({ error: 'Account removal was queued. Refresh the account list to see its status.' }, 503);
+    const { data: profile, error: profileError } = await service.from('pppoe_profiles')
+      .select('name,package_type').eq('id', data.profile_id).maybeSingle();
+    if (profileError || !profile) return json({ error: 'Account removal was queued, but its profile could not be loaded. Refresh the account list.' }, 503);
+    return json({
+      account: {
+        ...toAccount(data, profile.name, profile.package_type),
+        deletionRequestedAt: removal.deletion_requested_at,
+      },
+    }, 200);
+  }
+
   if (body.action === 'extend-manual-account') {
     const accountId = typeof body.accountId === 'string' ? body.accountId : '';
     const manualTerm = body.manualTerm === '30_days' || body.manualTerm === 'no_expiry' ? body.manualTerm : null;
@@ -338,10 +415,11 @@ Deno.serve(async (request: Request) => {
     if (!manualTerm) return json({ error: 'Choose a manual access term.' }, 400);
 
     const { data: account, error: accountError } = await service.from('pppoe_accounts')
-      .select('id,username,profile_id,expires_at,manual_access,sync_status')
+      .select('id,username,profile_id,expires_at,manual_access,sync_status,deletion_requested_at,deleted_at')
       .eq('id', accountId).maybeSingle();
     if (accountError) return json({ error: 'Could not verify the PPPoE account.' }, 503);
     if (!account) return json({ error: 'PPPoE account was not found.' }, 404);
+    if (account.deletion_requested_at || account.deleted_at) return json({ error: 'This PPPoE account is being removed and cannot be extended.' }, 409);
     if (!account.manual_access || !account.expires_at || Date.parse(account.expires_at) > Date.now()) {
       return json({ error: 'Only expired, time-limited manual accounts can be extended.' }, 409);
     }
@@ -378,7 +456,7 @@ Deno.serve(async (request: Request) => {
       .eq('manual_access', true)
       .eq('expires_at', account.expires_at)
       .eq('sync_status', account.sync_status)
-      .select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,created_at')
+      .select('id,customer_name,username,phone_number,profile_id,expires_at,manual_access,enabled,sync_status,last_error,deletion_requested_at,created_at')
       .maybeSingle();
     if (error || !data) {
       console.error('Could not extend manual PPPoE access.', error?.message);
@@ -419,6 +497,7 @@ function toProfile(profile: {
   monthly_price_ksh: number | null;
   sync_status: string;
   last_error: string | null;
+  deletion_requested_at: string | null;
   created_at: string;
 }) {
   return {
@@ -461,6 +540,7 @@ function toAccount(account: {
     enabled: account.enabled,
     syncStatus: account.sync_status,
     lastError: account.last_error,
+    deletionRequestedAt: account.deletion_requested_at,
     createdAt: account.created_at,
   };
 }

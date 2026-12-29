@@ -212,6 +212,8 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
     manual_access: boolean;
     enabled: boolean;
     sync_status: string;
+    deletion_requested_at: string | null;
+    deleted_at: string | null;
   } | null = null;
   let pppoeProfile: { id: string; name: string; package_type: string; monthly_price_ksh: number | null } | null = null;
   if (purchaseType === 'wifi') {
@@ -228,14 +230,18 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
   } else {
     const { data: account, error: accountError } = await service
       .from('pppoe_accounts')
-      .select('id,profile_id,expires_at,manual_access,enabled,sync_status')
+      .select('id,profile_id,expires_at,manual_access,enabled,sync_status,deletion_requested_at,deleted_at')
       .eq('phone_number', `+${phone}`)
+      .is('deleted_at', null)
       .maybeSingle();
     if (accountError) {
       console.error('Could not look up the PPPoE payment account.', accountError.message);
       return json({ error: 'PPPoE payment is temporarily unavailable.' }, 503);
     }
     if (!account) return json({ error: 'No PPPoE account is registered to this phone number.' }, 404);
+    if (account.deletion_requested_at || account.deleted_at) {
+      return json({ error: 'This PPPoE account is being removed and cannot receive a payment prompt.' }, 409);
+    }
     const { data: profile, error: profileError } = await service
       .from('pppoe_profiles')
       .select('id,name,package_type,monthly_price_ksh')
@@ -318,6 +324,9 @@ async function startStkPush(request: Request, service: ReturnType<typeof createC
     .select('id')
     .single();
   if (insertError || !transaction) {
+    if (insertError?.code === '23514' && insertError.message?.includes('PPPoE account is being removed')) {
+      return json({ error: 'This PPPoE account is being removed and cannot receive a payment prompt.' }, 409);
+    }
     if (insertError?.code === '23505' && pppoeAccount) {
       const { data: pendingPayment } = await service.from('transactions')
         .select('receipt_code,plan_name,amount_ksh')

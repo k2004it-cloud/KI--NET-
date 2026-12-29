@@ -172,6 +172,7 @@ export interface PppoeAccount {
   enabled: boolean;
   syncStatus: PppoeSyncStatus;
   lastError: string | null;
+  deletionRequestedAt: string | null;
   createdAt: string;
 }
 

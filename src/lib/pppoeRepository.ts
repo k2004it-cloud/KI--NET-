@@ -44,10 +44,17 @@ export async function createPppoeProfile(
   return result.profile;
 }
 
-export async function updatePppoeProfilePrice(profileId: string, monthlyPriceKsh: number) {
+export async function updatePppoeProfile(
+  profileId: string,
+  uploadMbps: number,
+  downloadMbps: number,
+  monthlyPriceKsh: number | null,
+) {
   const result = await invokePppoe<{ profile: PppoeProfile }>({
-    action: 'update-profile-price',
+    action: 'update-profile',
     profileId,
+    uploadMbps,
+    downloadMbps,
     monthlyPriceKsh,
   });
   return result.profile;
@@ -92,6 +99,14 @@ export async function extendManualPppoeAccount(accountId: string, manualTerm: Pp
     action: 'extend-manual-account',
     accountId,
     manualTerm,
+  });
+  return result.account;
+}
+
+export async function removePppoeAccount(accountId: string) {
+  const result = await invokePppoe<{ account: PppoeAccount }>({
+    action: 'remove-account',
+    accountId,
   });
   return result.account;
 }

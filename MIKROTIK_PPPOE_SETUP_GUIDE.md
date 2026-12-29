@@ -161,6 +161,17 @@ Check:
 /ppp secret print
 ```
 
+### Optional: install the PPPoE account removal worker
+
+The admin **Remove account** action disables the account first, then waits for MikroTik to disconnect active sessions, remove the K NET-managed secret, and confirm the removal. Billing transactions are retained. Before using this action:
+
+1. In WinBox, open **System → Scripts** and add a script named `knet-pppoe-account-removal`.
+2. Copy the contents of `supabase/mikrotik/pppoe-account-removal-worker.rsc` into its **Source**. Replace `YOUR_PROJECT_REF` with the Supabase project reference and `REPLACE_WITH_THE_EXISTING_HOTSPOT_ROUTER_TOKEN` with the router token already configured in Supabase.
+3. Give the script `read`, `write`, `test`, and `ftp` policies. Add a scheduler named `knet-pppoe-account-removal`, with a 30-second interval, that runs this script. Back up the router before changing scripts or schedulers.
+4. Run `/system script run knet-pppoe-account-removal` once and check `/log print where message~"K NET PPPoE removal"`. An idle worker may report no job; that is expected.
+
+The worker removes a secret only when its comment identifies it as K NET-managed. If another, unmanaged secret uses the same username, it refuses to remove that secret and reports a removal error for admin review.
+
 ## 8. Create a PPPoE profile in K NET
 
 In the admin console:

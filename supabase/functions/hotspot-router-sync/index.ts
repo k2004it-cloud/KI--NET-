@@ -333,6 +333,67 @@ Deno.serve(async (request: Request) => {
       : reply('NONE');
   }
 
+  if (action === 'claim-pppoe-account-deletion') {
+    const { data, error } = await service.rpc('claim_pppoe_account_deletion_sync');
+    if (error) {
+      console.error('Could not claim a PPPoE account removal.', error.message);
+      return reply('SYNC_ERROR', 503);
+    }
+    const account = Array.isArray(data) ? data[0] : data;
+    return account ? reply([account.id, account.username].join('|')) : reply('NONE');
+  }
+
+  if (action === 'pppoe-account-deleted') {
+    const accountId = url.searchParams.get('account_id') ?? '';
+    if (!/^[0-9a-f-]{36}$/i.test(accountId)) return reply('INVALID_ACCOUNT', 400);
+    const { data, error } = await service.from('pppoe_accounts')
+      .update({
+        deleted_at: new Date().toISOString(),
+        deletion_requested_at: null,
+        password: crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', ''),
+        sync_status: 'synced',
+        claimed_at: null,
+        last_error: null,
+      })
+      .eq('id', accountId)
+      .eq('sync_status', 'provisioning')
+      .not('deletion_requested_at', 'is', null)
+      .is('deleted_at', null)
+      .select('id')
+      .maybeSingle();
+    if (error) return reply('SYNC_ERROR', 503);
+    if (data) return reply('OK');
+    const { data: existing, error: lookupError } = await service.from('pppoe_accounts')
+      .select('deleted_at,sync_status').eq('id', accountId).maybeSingle();
+    if (lookupError) return reply('SYNC_ERROR', 503);
+    return existing?.deleted_at && existing.sync_status === 'synced' ? reply('OK') : reply('NOT_READY', 409);
+  }
+
+  if (action === 'pppoe-account-delete-fail') {
+    const accountId = url.searchParams.get('account_id') ?? '';
+    if (!/^[0-9a-f-]{36}$/i.test(accountId)) return reply('INVALID_ACCOUNT', 400);
+    const reason = url.searchParams.get('reason') ?? '';
+    if (reason !== 'routeros_error') return reply('INVALID_REASON', 400);
+    const { data, error } = await service.from('pppoe_accounts')
+      .update({ sync_status: 'provisioning_failed', claimed_at: null, last_error: reason })
+      .eq('id', accountId)
+      .eq('sync_status', 'provisioning')
+      .not('deletion_requested_at', 'is', null)
+      .is('deleted_at', null)
+      .select('id')
+      .maybeSingle();
+    if (error) return reply('SYNC_ERROR', 503);
+    if (data) return reply('OK');
+    const { data: existing, error: lookupError } = await service.from('pppoe_accounts')
+      .select('sync_status,deletion_requested_at,deleted_at').eq('id', accountId).maybeSingle();
+    if (lookupError) return reply('SYNC_ERROR', 503);
+    return existing?.sync_status === 'provisioning_failed'
+      && existing.deletion_requested_at
+      && !existing.deleted_at
+      ? reply('OK')
+      : reply('NOT_READY', 409);
+  }
+
   if (action === 'pppoe-account-ready' || action === 'pppoe-account-fail') {
     const accountId = url.searchParams.get('account_id') ?? '';
     if (!/^[0-9a-f-]{36}$/i.test(accountId)) return reply('INVALID_ACCOUNT', 400);
